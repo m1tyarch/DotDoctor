@@ -574,6 +574,19 @@ def test_feed_reader_validates_items_without_writing_state(monkeypatch, environm
     assert not readers.MaintenanceState().path.exists()
 
 
+def test_feed_reader_bounds_each_network_wait(monkeypatch, environment):
+    payload = b"<rss><channel><item><title>Change</title><link>https://archlinux.org/news/change/</link></item></channel></rss>"
+    timeouts = []
+
+    def urlopen(request, timeout):
+        timeouts.append(timeout)
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(readers.urllib.request, "urlopen", urlopen)
+    readers.fetch_news()
+    assert timeouts == [3]
+
+
 @pytest.mark.parametrize("payload", [b"broken", b"<rss><channel/></rss>", b"<html/>"])
 def test_invalid_feed_cannot_become_clean_news(monkeypatch, environment, payload):
     monkeypatch.setattr(readers.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(payload))

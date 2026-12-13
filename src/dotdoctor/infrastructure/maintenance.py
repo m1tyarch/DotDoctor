@@ -17,6 +17,10 @@ from dotdoctor.infrastructure.audit_processes import capture as capture_command
 from dotdoctor.infrastructure.audit_processes import current_session
 
 NEWS_URL = "https://archlinux.org/feeds/news/"
+# Successful fetches finish within one or two seconds. A connection that stalls (for
+# example a TLS handshake that never completes) only ends in "could not be
+# retrieved", so give up early instead of holding the whole audit for it.
+NEWS_TIMEOUT_SECONDS = 3
 
 # Stable systemd MESSAGE_IDs: completion, failure, skipped job and new start.
 # Query all outcomes so an older success cannot hide a later unsuccessful run.
@@ -126,7 +130,9 @@ def fetch_news() -> list[dict[str, str]]:
     if not NEWS_URL.startswith("https://"):
         raise ValueError("Invalid news URL scheme")
     request = urllib.request.Request(NEWS_URL, headers={"User-Agent": f"DotDoctor/{__version__}"})
-    with urllib.request.urlopen(request, timeout=10) as response:  # nosec: B310
+    with urllib.request.urlopen(  # nosec: B310
+        request, timeout=NEWS_TIMEOUT_SECONDS
+    ) as response:
         payload = response.read(1024 * 1024 + 1)
     if len(payload) > 1024 * 1024:
         raise ValueError("news feed exceeds size limit")

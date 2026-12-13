@@ -8,6 +8,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Give up on the Arch news feed after 3 s instead of 10 s. A stalled connection
+  (accepted, but the TLS handshake never completes) held the whole audit for
+  about 11 s only to report the news as not retrieved; it now costs about 3 s.
 - Stop overlapping audits (a timer run and a manual one) from reporting
   `checkupdates failed`. sys.packages syncs a private database in
   `$XDG_RUNTIME_DIR/dotdoctor` and waits for a concurrent audit within its
