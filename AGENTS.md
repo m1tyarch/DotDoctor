@@ -35,14 +35,22 @@ src/dotdoctor/
 │   ├── context.py      # ScanContext (paths, environment, shell)
 │   └── config.py       # DotDoctorConfig model
 ├── application/        # Application services & orchestrators
-│   ├── system_update.py # SystemDryRunService (scan) & SystemUpgradeService (sysup)
+│   ├── system_update.py # Facade re-exporting services/helpers (tests patch names here)
+│   ├── checks.py       # SystemDryRunService (scan): task planning & parallel execution
+│   ├── check_mixins/   # Check implementations: updates, hygiene, runtime
+│   ├── check_common.py # Check ID registries, categories, shared helpers, _su() lookup
+│   ├── upgrade.py      # SystemUpgradeService (sysup) sequential steps
 │   ├── auto_fix.py     # InteractiveAutoFixer (confirmed actions and rechecks)
-│   └── maintenance.py  # Maintenance readers, registrations, pre/postflight IDs
+│   ├── maintenance.py  # Maintenance readers, registrations, pre/postflight IDs
+│   ├── reboot.py       # Reboot detection and critical package analysis
+│   ├── parsers.py      # Package update, step detection and error pattern parsing
+│   └── disk.py         # Disk space status
 ├── infrastructure/     # External integrations & I/O
 │   ├── config_loader.py  # YAML selection and environment overrides
 │   ├── audit_processes.py # Scoped readers and cancellation of process groups
 │   ├── maintenance.py    # Command/JSON readers, news fetching, persisted state
-│   └── news_worker.py    # Isolated HTTP/DNS worker used during audits
+│   ├── network_worker.py # Bounded HTTPS/DNS probes in a cancellable process
+│   └── news_worker.py    # Isolated news fetch worker used during audits
 ├── cli/                # Presentation layer (Typer + Rich)
 │   ├── app.py          # CLI commands (dotdoctor, --sysup, --fix) & flags
 │   ├── theme.py        # Design tokens, palette, and status line formatters
@@ -150,7 +158,8 @@ Every task is considered complete **only** when all of the following pass withou
 - **`dotdoctor version`**: Prints version information.
 
 Configuration precedence: `--config`, then `DOTDOCTOR_CONFIG`, then the first
-existing `./dotdoctor.yml`, `./dotdoctor.yaml`, XDG `config.yml`, or XDG `config.yaml`.
+existing `$XDG_CONFIG_HOME/dotdoctor/config.yml` (or `.yaml`), then
+`/etc/dotdoctor/config.yml` (or `.yaml`), then built-in defaults.
 YAML/environment/CLI disabled checks are additive. See [README.md](README.md)
 and [dotdoctor.example.yml](dotdoctor.example.yml) for maintenance settings.
 
@@ -166,7 +175,7 @@ PASS from a timer being active or WARN from missing history alone. Retain WARN f
 confirmed service failures, inactive expected timers and overdue verified jobs.
 Keyring file checks do not require NTP to be enabled or synchronized.
 
-Scan/fix exit codes are 0 without FAIL (including WARN/OUTD) and 2 with FAIL.
+Scan/fix exit codes are 0 for PASS/SKIP only, 1 with any WARN/OUTD, and 2 with FAIL.
 Handled YAML configuration errors return 3. Upgrade failures use 1/2/3 depending
 on the failing stage; Ctrl+C returns 130. JSON export is implemented for default
 and fix modes, not sysup. Follow the [reference](docs/reference.md#exit-codes)
