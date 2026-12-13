@@ -37,7 +37,12 @@ from dotdoctor.application.maintenance import MaintenanceChecks
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, ScanReport, Severity
-from dotdoctor.infrastructure.audit_processes import AuditCancelled, AuditSession
+from dotdoctor.infrastructure.audit_processes import (
+    AuditCancelled,
+    AuditSession,
+    ScopeCancelled,
+    cancel_scope,
+)
 from dotdoctor.infrastructure.network_worker import HTTPS_TARGETS
 
 
@@ -115,37 +120,63 @@ class SystemDryRunService(UpdatesChecksMixin, HygieneChecksMixin, RuntimeChecksM
 
         needs_network = any(_is_included(c) and not _is_disabled(c) for c in network_checks)
 
-        # Thread-safe lazy network probe that does not block build_tasks()
+        # The connectivity probe starts with the first network check rather than in
+        # build_tasks(), and network checks run alongside it instead of waiting.
         online_lock = threading.Lock()
         online_val: list[bool] = []
         online_event = threading.Event()
+        offline = threading.Event()
         probe_started = False
 
-        def get_online() -> bool:
+        def _run_probe() -> None:
+            try:
+                online_fn = getattr(_su(), "is_online", self._is_online_fn)
+                res = self._is_online_fn() if self._is_online_fn is not is_online else online_fn()
+            except Exception:
+                res = False
+            with online_lock:
+                online_val.append(res)
+            if not res:
+                offline.set()
+            online_event.set()
+
+        def start_probe() -> None:
             nonlocal probe_started
             with online_lock:
-                if online_val:
-                    return online_val[0]
-                if not probe_started:
-                    probe_started = True
+                if probe_started:
+                    return
+                probe_started = True
+            threading.Thread(target=_run_probe, daemon=True, name="dotdoctor-probe").start()
 
-                    def _run_probe() -> None:
-                        try:
-                            online_fn = getattr(_su(), "is_online", self._is_online_fn)
-                            res = (
-                                self._is_online_fn()
-                                if self._is_online_fn is not is_online
-                                else online_fn()
-                            )
-                        except Exception:
-                            res = False
-                        with online_lock:
-                            online_val.append(res)
-                        online_event.set()
-
-                    threading.Thread(target=_run_probe, daemon=True, name="dotdoctor-probe").start()
+        def get_online() -> bool:
+            start_probe()
             online_event.wait()
             return online_val[0]
+
+        def online_only(
+            check: Callable[[], CheckResult | None],
+            offline_result: CheckResult | None = None,
+        ) -> Callable[[], CheckResult | None]:
+            """Run a network check while the probe decides whether its result counts.
+
+            Offline, the check's commands are stopped and its outcome, whatever it
+            was, is replaced by offline_result: the same report as if it never ran.
+            """
+
+            def runner() -> CheckResult | None:
+                start_probe()
+                try:
+                    with cancel_scope(offline):
+                        result = check()
+                except ScopeCancelled:
+                    return offline_result
+                except Exception:
+                    if get_online():
+                        raise
+                    return offline_result
+                return result if get_online() else offline_result
+
+            return runner
 
         self._current_get_online = get_online
         self._current_needs_network = needs_network
@@ -176,15 +207,13 @@ class SystemDryRunService(UpdatesChecksMixin, HygieneChecksMixin, RuntimeChecksM
             if which_fn("pacman") or which_fn("checkupdates"):
 
                 def run_packages() -> CheckResult | None:
-                    if not get_online():
-                        return None
                     return self._check_arch_packages(context)
 
                 _add_task(
                     SystemCheckTask(
                         check_id="sys.packages",
                         label="Packages",
-                        runner=run_packages,
+                        runner=online_only(run_packages),
                     )
                 )
 
@@ -192,45 +221,39 @@ class SystemDryRunService(UpdatesChecksMixin, HygieneChecksMixin, RuntimeChecksM
             if aur_helper is not None:
 
                 def run_aur() -> CheckResult | None:
-                    if not get_online():
-                        return None
                     return self._check_aur_packages(context, aur_helper)
 
                 _add_task(
                     SystemCheckTask(
                         check_id="sys.aur",
                         label=f"AUR ({aur_helper})",
-                        runner=run_aur,
+                        runner=online_only(run_aur),
                     )
                 )
 
             if which_fn("flatpak") is not None:
 
                 def run_flatpak() -> CheckResult | None:
-                    if not get_online():
-                        return None
                     return self._check_flatpak(context)
 
                 _add_task(
                     SystemCheckTask(
                         check_id="sys.flatpak",
                         label="Flatpak packages",
-                        runner=run_flatpak,
+                        runner=online_only(run_flatpak),
                     )
                 )
 
             if which_fn("fwupdmgr") is not None:
 
                 def run_firmware() -> CheckResult | None:
-                    if not get_online():
-                        return None
                     return self._check_firmware(context)
 
                 _add_task(
                     SystemCheckTask(
                         check_id="sys.firmware",
                         label="Firmware updates",
-                        runner=run_firmware,
+                        runner=online_only(run_firmware),
                     )
                 )
 
@@ -238,15 +261,13 @@ class SystemDryRunService(UpdatesChecksMixin, HygieneChecksMixin, RuntimeChecksM
             if omz_path is not None:
 
                 def run_omz() -> CheckResult | None:
-                    if not get_online():
-                        return None
                     return self._check_oh_my_zsh(omz_path)
 
                 _add_task(
                     SystemCheckTask(
                         check_id="sys.shell-omz",
                         label="Oh-My-Zsh updates",
-                        runner=run_omz,
+                        runner=online_only(run_omz),
                     )
                 )
 
@@ -324,25 +345,17 @@ class SystemDryRunService(UpdatesChecksMixin, HygieneChecksMixin, RuntimeChecksM
         maint_cls = getattr(su, "MaintenanceChecks", MaintenanceChecks)
         for cid, label, runner in maint_cls(self.config).registrations(context):
             if needs_network and cid in {"sys.news", "sys.security"}:
-                base_runner = runner
-
-                def make_net_maint(
-                    check_id: str, fn: Callable[[], CheckResult]
-                ) -> Callable[[], CheckResult]:
-                    def net_maint_check() -> CheckResult:
-                        if not get_online():
-                            return CheckResult(
-                                check_id=check_id,
-                                severity=Severity.FAIL,
-                                message="check blocked: internet access unavailable",
-                                remediation="check connection, DNS and proxy settings, then retry",
-                                details={"verified": False, "blocked_by": "sys.network"},
-                            )
-                        return fn()
-
-                    return net_maint_check
-
-                runner = make_net_maint(cid, base_runner)
+                blocked = CheckResult(
+                    check_id=cid,
+                    severity=Severity.FAIL,
+                    message="check blocked: internet access unavailable",
+                    remediation="check connection, DNS and proxy settings, then retry",
+                    details={"verified": False, "blocked_by": "sys.network"},
+                )
+                _add_task(
+                    SystemCheckTask(check_id=cid, label=label, runner=online_only(runner, blocked))
+                )
+                continue
             _add_task(SystemCheckTask(check_id=cid, label=label, runner=runner))
 
         return tasks

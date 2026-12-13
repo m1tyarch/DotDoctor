@@ -14,13 +14,36 @@ class AuditCancelled(BaseException):
     """Stop a worker without converting cancellation into a check finding."""
 
 
+class ScopeCancelled(BaseException):
+    """Stop the commands of one cancel scope while the rest of the audit continues."""
+
+
 _session: ContextVar["AuditSession | None"] = ContextVar("audit_session", default=None)
+_scope: ContextVar[threading.Event | None] = ContextVar("audit_scope", default=None)
 
 
 def check_cancelled() -> None:
     session = _session.get()
     if session is not None and session.cancelled.is_set():
         raise AuditCancelled()
+    scope = _scope.get()
+    if scope is not None and scope.is_set():
+        raise ScopeCancelled()
+
+
+@contextmanager
+def cancel_scope(cancelled: threading.Event) -> Iterator[None]:
+    """Stop commands started in this block once cancelled is set.
+
+    Their reader raises ScopeCancelled for the block to handle. Cancelling the
+    whole audit still takes precedence and raises AuditCancelled.
+    """
+    token = _scope.set(cancelled)
+    try:
+        check_cancelled()
+        yield
+    finally:
+        _scope.reset(token)
 
 
 def current_session() -> "AuditSession | None":
@@ -41,6 +64,13 @@ class AuditSession:
             yield
         finally:
             _session.reset(token)
+
+    def _check_cancelled(self) -> None:
+        if self.cancelled.is_set():
+            raise AuditCancelled()
+        scope = _scope.get()
+        if scope is not None and scope.is_set():
+            raise ScopeCancelled()
 
     @staticmethod
     def _signal(process: subprocess.Popen[str], sig: signal.Signals) -> None:
@@ -82,8 +112,7 @@ class AuditSession:
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         with self._lock:
-            if self.cancelled.is_set():
-                raise AuditCancelled()
+            self._check_cancelled()
             process = subprocess.Popen(
                 command,
                 stdin=subprocess.PIPE if input_str is not None else subprocess.DEVNULL,
@@ -100,8 +129,7 @@ class AuditSession:
         first = True
         try:
             while True:
-                if self.cancelled.is_set():
-                    raise AuditCancelled()
+                self._check_cancelled()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(command, timeout)
@@ -109,8 +137,7 @@ class AuditSession:
                     stdout, stderr = process.communicate(
                         input=input_str if first else None, timeout=min(0.1, remaining)
                     )
-                    if self.cancelled.is_set():
-                        raise AuditCancelled()
+                    self._check_cancelled()
                     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
                 except subprocess.TimeoutExpired:
                     first = False
