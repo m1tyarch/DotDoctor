@@ -36,8 +36,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   `-Rn` only for the approved removal transaction.
 - Replace public DNS-port connectivity probes with parallel HTTPS checks and
   bounded DNS resolution; a single unavailable service does not mark the system offline.
-- Use FAIL consistently for news and security checks blocked by unavailable
-  internet, matching the network check and preserving the cause in JSON.
+- Report unavailable internet once: offline, `sys.network` FAIL replaces the
+  separate news and security failures. With `sys.network` disabled, news and
+  security still report FAIL as blocked, preserving the cause in JSON.
 
 ### Added
 

@@ -93,14 +93,11 @@ def test_offline_hanging_network_command_does_not_hold_the_audit(service_with, t
         (
             False,
             30,
-            [
-                ("sys.network", Severity.FAIL, "internet access unavailable (HTTPS checks failed)"),
-                ("sys.news", Severity.FAIL, "check blocked: internet access unavailable"),
-            ],
+            [("sys.network", Severity.FAIL, "internet access unavailable (HTTPS checks failed)")],
         ),
     ],
 )
-def test_news_reports_a_blocked_check_offline_without_waiting_for_it(
+def test_news_is_reported_by_the_network_check_offline_without_waiting_for_it(
     monkeypatch, service_with, tmp_path, online, news_seconds, expected
 ) -> None:
     monkeypatch.setattr(s.MaintenanceChecks, "news", _sleeping_check(news_seconds, "sys.news"))

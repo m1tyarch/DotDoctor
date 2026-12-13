@@ -11,7 +11,7 @@ from rich.console import Console
 from dotdoctor.application import maintenance as m
 from dotdoctor.domain.config import BackupConfig, DotDoctorConfig, MaintenanceConfig, TimerConfig
 from dotdoctor.domain.context import ScanContext
-from dotdoctor.domain.models import Severity
+from dotdoctor.domain.models import CheckResult, Severity
 from dotdoctor.infrastructure import maintenance as readers
 
 NOW = datetime(2026, 10, 5, tzinfo=UTC).timestamp()
@@ -1168,35 +1168,52 @@ def test_parallel_scan_routes_registered_checks_and_respects_disables(monkeypatc
     assert report.exit_code == 2
 
 
-@pytest.mark.parametrize("disabled_checks", [[], ["sys.network"]])
-def test_offline_scan_never_fetches_news_or_security(monkeypatch, tmp_path, disabled_checks):
+def _offline_news_and_security(monkeypatch, tmp_path, disabled_checks):
     from dotdoctor.application.system_update import SystemDryRunService
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("Offline checks must not fetch remote data")
-
+    # Offline checks may start before the probe answers; whatever they fetch
+    # must never reach the report.
+    notice = {"title": "Manual intervention", "url": "https://archlinux.org/news/x/"}
     monkeypatch.setattr(m.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(m, "fetch_news", forbidden)
-    monkeypatch.setattr(m.MaintenanceChecks, "security", forbidden)
+    monkeypatch.setattr(m, "fetch_news", lambda: [notice])
+    monkeypatch.setattr(
+        m.MaintenanceChecks,
+        "security",
+        lambda self: CheckResult(check_id="sys.security", severity=Severity.PASS, message="ok"),
+    )
     ctx = ScanContext("system", tmp_path, tmp_path, "/bin", "/bin/bash")
-    report = SystemDryRunService(is_online_fn=lambda: False).run(
+    return SystemDryRunService(is_online_fn=lambda: False).run(
         ctx,
         include_checks=frozenset({"sys.news", "sys.security"}),
         disabled_checks=disabled_checks,
     )
-    offline = [item for item in report.results if item.check_id in {"sys.news", "sys.security"}]
-    assert len(offline) == 2
+
+
+def test_offline_scan_reports_the_network_once(monkeypatch, tmp_path):
+    report = _offline_news_and_security(monkeypatch, tmp_path, [])
+
+    assert [(item.check_id, item.severity) for item in report.results] == [
+        ("sys.network", Severity.FAIL)
+    ]
+    assert report.exit_code == 2
+
+
+def test_offline_scan_without_network_check_reports_blocked_checks(monkeypatch, tmp_path):
+    report = _offline_news_and_security(monkeypatch, tmp_path, ["sys.network"])
+
+    assert sorted(item.check_id for item in report.results) == ["sys.news", "sys.security"]
     assert all(item.severity == Severity.FAIL for item in report.results)
-    assert all(item.message == "check blocked: internet access unavailable" for item in offline)
+    assert all(
+        item.message == "check blocked: internet access unavailable" for item in report.results
+    )
     assert all(
         item.remediation == "check connection, DNS and proxy settings, then retry"
-        for item in offline
+        for item in report.results
     )
-    assert all(item.details == {"verified": False, "blocked_by": "sys.network"} for item in offline)
+    assert all(
+        item.details == {"verified": False, "blocked_by": "sys.network"} for item in report.results
+    )
     assert report.exit_code == 2
-    assert ("sys.network" in {item.check_id for item in report.results}) == (
-        "sys.network" not in disabled_checks
-    )
 
 
 def test_missing_mount_information_cannot_report_healthy_capacity(monkeypatch):

@@ -172,11 +172,13 @@ process limit of 2.5 seconds including startup and blocked DNS resolution. Publi
 DNS servers on port 53 are not used as connectivity tests.
 
 When none of the HTTPS probes establishes connectivity, `sys.network` reports
-FAIL. Registered `sys.news` and `sys.security` checks also report FAIL with the
-same network cause, without fetching remote data. Their JSON results include
-`verified: false` and `blocked_by: sys.network`; they establish no news or security
-findings. Other network-dependent update checks are omitted until connectivity
-is restored. Local checks continue to run.
+FAIL and network-dependent checks, including `sys.news` and `sys.security`, are
+omitted until connectivity is restored. Network checks start alongside the probe;
+offline, their commands are stopped and nothing they fetched enters the report.
+If `sys.network` is disabled, `sys.news` and `sys.security` instead report FAIL
+with the network cause, so an audit without internet never looks clean. Their JSON
+results then include `verified: false` and `blocked_by: sys.network`; they
+establish no news or security findings. Local checks continue to run.
 
 Before orphan removal, DotDoctor queries the current orphan list and asks pacman
 for a read-only recursive removal plan using `-Rs --print-format`. It shows every

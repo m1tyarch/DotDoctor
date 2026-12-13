@@ -345,17 +345,21 @@ class SystemDryRunService(UpdatesChecksMixin, HygieneChecksMixin, RuntimeChecksM
         maint_cls = getattr(su, "MaintenanceChecks", MaintenanceChecks)
         for cid, label, runner in maint_cls(self.config).registrations(context):
             if needs_network and cid in {"sys.news", "sys.security"}:
-                blocked = CheckResult(
-                    check_id=cid,
-                    severity=Severity.FAIL,
-                    message="check blocked: internet access unavailable",
-                    remediation="check connection, DNS and proxy settings, then retry",
-                    details={"verified": False, "blocked_by": "sys.network"},
+                # Offline, sys.network already reports the cause, so these are omitted
+                # like other network checks. With sys.network disabled they report
+                # themselves blocked, so an audit without internet never looks clean.
+                blocked = (
+                    CheckResult(
+                        check_id=cid,
+                        severity=Severity.FAIL,
+                        message="check blocked: internet access unavailable",
+                        remediation="check connection, DNS and proxy settings, then retry",
+                        details={"verified": False, "blocked_by": "sys.network"},
+                    )
+                    if _is_disabled("sys.network")
+                    else None
                 )
-                _add_task(
-                    SystemCheckTask(check_id=cid, label=label, runner=online_only(runner, blocked))
-                )
-                continue
+                runner = online_only(runner, blocked)
             _add_task(SystemCheckTask(check_id=cid, label=label, runner=runner))
 
         return tasks
