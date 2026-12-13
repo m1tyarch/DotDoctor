@@ -48,6 +48,7 @@ src/dotdoctor/
 ├── infrastructure/     # External integrations & I/O
 │   ├── config_loader.py  # YAML selection and environment overrides
 │   ├── audit_processes.py # Scoped readers and cancellation of process groups
+│   ├── checkupdates_db.py # Private, flock-serialized checkupdates database
 │   ├── maintenance.py    # Command/JSON readers, news fetching, persisted state
 │   ├── network_worker.py # Bounded HTTPS/DNS probes in a cancellable process
 │   └── news_worker.py    # Isolated news fetch worker used during audits

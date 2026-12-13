@@ -8,6 +8,10 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Stop overlapping audits (a timer run and a manual one) from reporting
+  `checkupdates failed`. sys.packages syncs a private database in
+  `$XDG_RUNTIME_DIR/dotdoctor` and waits for a concurrent audit within its
+  existing 60 s budget.
 - Report a failed package database sync as "could not sync package databases".
   checkupdates discards pacman's errors, so the former "database is locked" branch
   could never match, and its advice to remove `/var/lib/pacman/db.lck` named a
