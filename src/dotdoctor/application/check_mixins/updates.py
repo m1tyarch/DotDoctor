@@ -80,16 +80,15 @@ class UpdatesChecksMixin:
                 getattr(completed, "stderr", "") or getattr(completed, "stdout", "") or ""
             ).strip()
             missing_fakeroot = "cannot find the fakeroot binary" in error_output.lower()
-            is_locked = (
-                "db.lck" in error_output.lower()
-                or "unable to lock database" in error_output.lower()
-            )
-            if is_locked:
-                msg = "pacman database is locked (/var/lib/pacman/db.lck)"
-                remediation = "check running processes or remove /var/lib/pacman/db.lck"
-            elif missing_fakeroot:
+            # checkupdates discards pacman's own errors, so a failed sync (mirror,
+            # network or lock) surfaces only as this line.
+            sync_failed = "cannot fetch updates" in error_output.lower()
+            if missing_fakeroot:
                 msg = "checkupdates requires fakeroot; updates are not verified"
                 remediation = "sudo pacman -Syu fakeroot"
+            elif sync_failed:
+                msg = "could not sync package databases"
+                remediation = "checkupdates"
             else:
                 msg = f"checkupdates failed (exit={completed.returncode})"
                 remediation = "checkupdates"

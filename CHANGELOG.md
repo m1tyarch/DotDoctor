@@ -8,6 +8,10 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Report a failed package database sync as "could not sync package databases".
+  checkupdates discards pacman's errors, so the former "database is locked" branch
+  could never match, and its advice to remove `/var/lib/pacman/db.lck` named a
+  file checkupdates does not use.
 - Request sudo authentication immediately when an upgrade starts. Run connectivity,
   disk and maintenance guards afterward, before any system changes, and check
   privileged storage readers once with cached credentials. Authentication failures

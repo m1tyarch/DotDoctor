@@ -225,6 +225,25 @@ def test_checkupdates_failure_explains_the_cause(
         assert "exit=1" in result.message
 
 
+def test_checkupdates_sync_failure_reports_its_real_error(monkeypatch, tmp_path):
+    # checkupdates hides pacman's output and prints only this line when a sync fails.
+    error = "==> ERROR: Cannot fetch updates"
+    monkeypatch.setattr(
+        "dotdoctor.application.system_update.shutil.which", lambda name: f"/usr/bin/{name}"
+    )
+    monkeypatch.setattr(
+        "dotdoctor.application.system_update.subprocess.run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr=error),
+    )
+
+    result = SystemDryRunService()._check_arch_packages(_context(tmp_path))
+
+    assert result.severity is Severity.FAIL
+    assert result.message == "could not sync package databases"
+    assert result.remediation == "checkupdates"
+    assert result.details["items"] == [error]
+
+
 def test_system_dry_run_firmware_latest_available_is_not_counted_as_updates(
     monkeypatch,
     tmp_path: Path,

@@ -101,38 +101,6 @@ def test_sysup_aborts_on_snapshot_failure(test_context: ScanContext) -> None:
         assert "Update aborted: pre-update snapshot failed" in output
 
 
-def test_pacman_db_lock_detection(
-    test_context: ScanContext, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test 3: checkupdates failure due to db.lck provides specific lock diagnostic."""
-    service = SystemDryRunService(DotDoctorConfig())
-
-    monkeypatch.setattr("shutil.which", lambda cmd: "/usr/bin/checkupdates")
-    error_output = (
-        "error: failed to init transaction (unable to lock database)\n"
-        "error: could not lock database: File exists\n"
-        "  if you're sure a package manager is not already\n"
-        "  running, you can remove /var/lib/pacman/db.lck\n"
-    )
-
-    fake_completed = subprocess.CompletedProcess(
-        ["checkupdates"],
-        returncode=1,
-        stdout="",
-        stderr=error_output,
-    )
-    fake_run_capture = MagicMock(completed=fake_completed, timed_out=False)
-    monkeypatch.setattr(
-        "dotdoctor.application.system_update._run_capture", lambda *a, **kw: fake_run_capture
-    )
-
-    result = service._check_arch_packages(test_context)
-    assert result.check_id == "sys.packages"
-    assert result.severity == Severity.FAIL
-    assert "database is locked" in result.message
-    assert result.remediation is not None and "db.lck" in result.remediation
-
-
 def test_sysup_partial_failure_exit_code(test_context: ScanContext) -> None:
     """Test 4: System update workflow returns error exit code 2 when any step fails."""
     console = Console(record=True)
