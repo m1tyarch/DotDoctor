@@ -26,6 +26,9 @@ def isolate_legacy_system_tests(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
     if request.path.name not in {"test_system_update.py", "test_cli.py"}:
         return
     monkeypatch.setattr(MaintenanceChecks, "registrations", lambda self, context: [])

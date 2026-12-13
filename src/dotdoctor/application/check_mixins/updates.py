@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shlex
 import shutil
+import time
 
 from dotdoctor.application.check_common import (
     _detect_oh_my_zsh_updates,
@@ -22,6 +24,9 @@ from dotdoctor.application.parsers import (
 )
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, Severity
+from dotdoctor.infrastructure.checkupdates_db import CheckupdatesBusy, checkupdates_database
+
+_CHECKUPDATES_TIMEOUT = 60
 
 
 class UpdatesChecksMixin:
@@ -41,7 +46,21 @@ class UpdatesChecksMixin:
             )
 
         run_cap = getattr(su, "_run_capture", _run_capture)
-        result = run_cap(["checkupdates"], timeout=60)
+        # One budget covers waiting for a concurrent audit and the sync itself.
+        deadline = time.monotonic() + _CHECKUPDATES_TIMEOUT
+        try:
+            with checkupdates_database(deadline) as database:
+                remaining = max(1, math.ceil(deadline - time.monotonic()))
+                if database is None:
+                    result = run_cap(["checkupdates"], timeout=remaining)
+                else:
+                    result = run_cap(
+                        ["checkupdates"],
+                        timeout=remaining,
+                        env={"CHECKUPDATES_DB": str(database)},
+                    )
+        except CheckupdatesBusy:
+            return _unverified("sys.packages", "package check timed out", "checkupdates")
         if result.timed_out:
             return _unverified("sys.packages", "package check timed out", "checkupdates")
         if result.completed is None:

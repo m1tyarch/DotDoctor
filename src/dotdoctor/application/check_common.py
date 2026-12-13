@@ -106,6 +106,7 @@ def _run_capture(
     command: list[str],
     timeout: int,
     input_str: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> _ExecResult:
     su = _su()
     custom_run_cap = getattr(su, "_run_capture", None)
@@ -118,7 +119,9 @@ def _run_capture(
     cap_cmd = getattr(su, "capture_command", capture_command)
     try:
         return _ExecResult(
-            completed=cap_cmd(command, timeout, input_str, {**os.environ, "LC_ALL": "C"}),
+            completed=cap_cmd(
+                command, timeout, input_str, {**os.environ, "LC_ALL": "C", **(env or {})}
+            ),
         )
     except subprocess.TimeoutExpired:
         return _ExecResult(completed=None, timed_out=True)
