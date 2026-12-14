@@ -260,11 +260,18 @@ class SystemUpgradeService:
 
         self._run_post_package_stages(context, console, console_width, ledger, total_stages)
 
-        try:
-            pacnew_fn = getattr(su, "detect_pacnew_files", detect_pacnew_files)
-            pacnew_files = pacnew_fn()
-        except OSError:
-            pacnew_files = []
+        emit_osc_progress(console, int(100 * 10 / total_stages), state=1)
+        pacnew_error = False
+        maint_cls = getattr(su, "MaintenanceChecks", MaintenanceChecks)
+        with self._preflight_progress(console, "Checking system after update"):
+            try:
+                pacnew_fn = getattr(su, "detect_pacnew_files", detect_pacnew_files)
+                pacnew_files = pacnew_fn()
+            except OSError:
+                pacnew_files = []
+                pacnew_error = True
+            postflight = maint_cls(self.config).run(context, POSTFLIGHT_IDS)
+        if pacnew_error:
             for line in format_status_line("WARN", "configuration files could not be verified"):
                 console.print(line)
         if pacnew_files:
@@ -278,9 +285,6 @@ class SystemUpgradeService:
                 "[yellow]Run 'pacdiff' to review and merge configuration updates.[/yellow]"
             )
 
-        emit_osc_progress(console, int(100 * 10 / total_stages), state=1)
-        maint_cls = getattr(su, "MaintenanceChecks", MaintenanceChecks)
-        postflight = maint_cls(self.config).run(context, POSTFLIGHT_IDS)
         self._render_postflight(postflight, context, console, console_width, ledger)
         if any(r.severity == Severity.FAIL for r in postflight):
             ledger.had_error = True

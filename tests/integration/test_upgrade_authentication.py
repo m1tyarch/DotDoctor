@@ -196,6 +196,51 @@ def test_preflight_progress_never_overwrites_sudo_or_news_prompts(monkeypatch, e
     assert len(set(frames)) >= 3
 
 
+def test_post_update_checks_show_progress_until_summary(monkeypatch, environment):
+    env = environment
+    labels: list[str | None] = []
+    for flag in ("NO_ANIMATION", "DOTDOCTOR_NO_ANIMATION", "NO_COLOR"):
+        monkeypatch.delenv(flag, raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    console = Console(file=env.output, force_terminal=True)
+
+    class Live:
+        def __init__(self, grid, **kwargs):
+            assert kwargs["transient"] is True
+            self.label = grid.columns[3]._cells[0].plain
+
+        def __enter__(self):
+            labels.append(self.label)
+
+        def __exit__(self, *args):
+            labels.append(None)
+
+    def active_label() -> str | None:
+        return labels[-1] if labels else None
+
+    def pacnew():
+        env.state.events.append(("pacnew", active_label()))
+        return []
+
+    def checks(self, context, ids):
+        if ids == maintenance.POSTFLIGHT_IDS:
+            env.state.events.append(("postflight", active_label()))
+        else:
+            env.state.preflights += 1
+            env.state.events.append("preflight")
+        return []
+
+    monkeypatch.setattr(updates, "Live", Live)
+    monkeypatch.setattr(updates, "detect_pacnew_files", pacnew)
+    monkeypatch.setattr(maintenance.MaintenanceChecks, "run", checks)
+    assert env.service.run(env.context, console) == 0
+    label = "Checking system after update"
+    assert ("pacnew", label) in env.state.events
+    assert ("postflight", label) in env.state.events
+    assert active_label() is None
+    assert "All updates completed successfully." in env.output.getvalue()
+
+
 @pytest.mark.parametrize("failure", ["denied", "timeout", "unavailable", "interrupted"])
 def test_authentication_failure_never_runs_checks_or_transactions(
     monkeypatch, environment, failure

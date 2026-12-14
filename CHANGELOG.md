@@ -8,6 +8,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Show a "Checking system after update" spinner while `--sysup` looks for
+  `.pacnew` files and runs its post-update checks. These took about a second
+  with nothing on screen, so the upgrade looked stalled just before its summary.
 - Give up on the Arch news feed after 3 s instead of 10 s. A stalled connection
   (accepted, but the TLS handshake never completes) held the whole audit for
   about 11 s only to report the news as not retrieved; it now costs about 3 s.
