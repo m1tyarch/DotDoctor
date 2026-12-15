@@ -50,6 +50,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   dependencies and estimated space to free before confirmation. Revalidate after
   sudo authentication and remove only the approved set.
 
+### Removed
+
+- The example systemd user timer (`packaging/systemd/`). DotDoctor runs only
+  when you start it; it no longer ships a recipe for unattended background audits.
+
 ## [0.2.0-beta.1] - 2026-10-11
 
 First GitHub pre-release of the system-maintenance CLI. Python packages and

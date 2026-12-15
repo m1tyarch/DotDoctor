@@ -94,5 +94,4 @@ Search order: `-c`/`--config` → `DOTDOCTOR_CONFIG` → `$XDG_CONFIG_HOME/dotdo
 
 * [Reference](docs/reference.md) — check IDs, JSON schema, configuration schema, and backup adapter examples.
 * [Example config](dotdoctor.example.yml) — all 26 check IDs and config keys.
-* [Systemd timer example](packaging/systemd/README.md) — periodic quiet user-session audit.
 * [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
