@@ -117,9 +117,23 @@ def command_for(name: str) -> tuple[list[str], dict[str, str], bool, int]:
     return argv + args, env, tty, width
 
 
-def answer(output: bytes, accept: bool) -> bytes:
-    """Decline, or with accept say yes to everything but a reboot."""
-    prompt = output[: output.rfind(b"[y/N]")].rsplit(b"\n", 1)[-1].lower()
+PROMPT = re.compile(rb"\[y/N(/\?)?\]")
+EXPLAIN = os.environ.get("ENVTEST_EXPLAIN") == "1" or sys.argv[1:2] == ["sd-explain"]
+
+
+def answer(output: bytes, accept: bool, last: bytes) -> bytes:
+    """Decline, or with accept say yes to everything but a reboot.
+
+    With ENVTEST_EXPLAIN=1, a [y/N/?] question is first answered with ?, which
+    shows what yes would do and asks again; the umbrella fix question is then
+    accepted so that each fix is explained in turn, and each fix declined.
+    """
+    marker = list(PROMPT.finditer(output))[-1]
+    if EXPLAIN and marker[1] and last != b"?\r":
+        return b"?\r"
+    prompt = output[: marker.start()].rsplit(b"\n", 1)[-1].lower()
+    if EXPLAIN and prompt.startswith(b"apply fixes"):
+        return b"y\r"  # go on to each fix, which is explained and then declined
     return b"y\r" if accept and b"reboot" not in prompt else b"n\r"
 
 
@@ -130,6 +144,7 @@ def run_tty(argv: list[str], width: int, accept: bool, timeout: float) -> tuple[
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, width, 0, 0))
     output = b""
     answered = 0
+    last = b""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         ready, _, _ = select.select([fd], [], [], 0.5)
@@ -144,9 +159,10 @@ def run_tty(argv: list[str], width: int, accept: bool, timeout: float) -> tuple[
         if not chunk:
             break
         output += chunk
-        if output.count(b"[y/N]") > answered:
-            answered = output.count(b"[y/N]")
-            os.write(fd, answer(output, accept))
+        if len(PROMPT.findall(output)) > answered:
+            answered = len(PROMPT.findall(output))
+            last = answer(output, accept, last)
+            os.write(fd, last)
     else:
         os.kill(pid, 9)
         output += b"\n[envtest] TIMEOUT\n"

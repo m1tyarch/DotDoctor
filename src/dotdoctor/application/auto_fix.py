@@ -1,5 +1,7 @@
+import functools
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,6 +18,7 @@ from rich.table import Table
 from rich.text import Text
 
 from dotdoctor.application.maintenance import PACKAGE_RE, MaintenanceChecks
+from dotdoctor.cli.prompt import ask
 from dotdoctor.cli.theme import GAP, INDENT, STATUS_WIDTH, format_status_line
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
@@ -50,6 +53,8 @@ class _FixSpec:
     actionable_key: str | None = None
     targets_key: str | None = None
     maintenance_managed: bool = False
+    # One sentence for `?`: what the commands change, in plain words.
+    effect: str | None = None
 
 
 _FIX_SPECS: dict[str, _FixSpec] = {
@@ -58,29 +63,42 @@ _FIX_SPECS: dict[str, _FixSpec] = {
         "_fix_sys_cache",
         "Cleaning pacman package cache",
         static_prompt="Pacman cache can be reclaimed. Clean cache now?",
+        effect="Deletes old cached package files; installed packages stay as they are.",
     ),
-    "sys.flatpak-unused": _FixSpec("_fix_sys_flatpak_unused", "Removing unused Flatpak runtimes"),
-    "sys.pacnew": _FixSpec("_fix_sys_pacnew", "Reviewing .pacnew files with pacdiff"),
+    "sys.flatpak-unused": _FixSpec(
+        "_fix_sys_flatpak_unused",
+        "Removing unused Flatpak runtimes",
+        effect="Removes runtimes that no installed application uses.",
+    ),
+    "sys.pacnew": _FixSpec(
+        "_fix_sys_pacnew",
+        "Reviewing .pacnew files with pacdiff",
+        effect="Opens pacdiff for each file; nothing changes until you choose.",
+    ),
     "sys.journal": _FixSpec(
         "_fix_sys_journal",
         "Vacuuming systemd journal logs to 1G",
         static_prompt="Systemd journal size is large. Vacuum journal logs to 1G now?",
+        effect="Deletes the oldest archived logs until 1G remains.",
     ),
     "sys.reboot": _FixSpec(
         "_fix_sys_reboot",
         "Initiating system reboot",
         static_prompt="System reboot is required. Reboot the system now?",
+        effect="Restarts the computer now; save open work first.",
     ),
     "sys.services": _FixSpec(
         "_fix_sys_services",
         "Resetting failed systemd services",
         actionable_key="failed_units",
         targets_key="failed_units",
+        effect="Clears the failed state; the units are not started again.",
     ),
     "sys.disk": _FixSpec(
         "_fix_sys_disk",
         "Cleaning package cache and journal logs",
         static_prompt="Disk space is low. Clean package cache and journal logs now?",
+        effect="Deletes old cached packages and the oldest archived logs.",
     ),
     "sys.trim": _FixSpec(
         "_fix_maintenance",
@@ -88,6 +106,7 @@ _FIX_SPECS: dict[str, _FixSpec] = {
         static_prompt="Enable weekly TRIM and run the existing fstrim service now?",
         actionable_key="actionable",
         maintenance_managed=True,
+        effect="Turns on weekly TRIM and trims supported filesystems once now.",
     ),
     "sys.btrfs": _FixSpec(
         "_fix_maintenance",
@@ -96,6 +115,7 @@ _FIX_SPECS: dict[str, _FixSpec] = {
         actionable_key="scrub_targets",
         targets_key="scrub_targets",
         maintenance_managed=True,
+        effect="Reads and verifies all data; the filesystem stays usable meanwhile.",
     ),
     "sys.timers": _FixSpec(
         "_fix_maintenance",
@@ -104,12 +124,14 @@ _FIX_SPECS: dict[str, _FixSpec] = {
         actionable_key="timers",
         targets_key="timers",
         maintenance_managed=True,
+        effect="Turns the timers on, so their maintenance jobs run on schedule.",
     ),
     "sys.backup": _FixSpec(
         "_fix_maintenance",
         "Remediating sys.backup",
         static_prompt="Run the configured backup service now?",
         maintenance_managed=True,
+        effect="Starts the configured backup service.",
     ),
     "sys.integrity": _FixSpec(
         "_fix_maintenance",
@@ -118,6 +140,7 @@ _FIX_SPECS: dict[str, _FixSpec] = {
         actionable_key="reinstall_packages",
         targets_key="reinstall_packages",
         maintenance_managed=True,
+        effect="Runs the full --sysup flow, which also reinstalls the listed packages.",
     ),
 }
 
@@ -163,8 +186,8 @@ class InteractiveAutoFixer:
             try:
                 # Orphans require a fresh pacman transaction preview before
                 # their own confirmation, which the handler presents.
-                should_fix = result.check_id == "sys.orphans" or typer.confirm(
-                    prompt, default=False
+                should_fix = result.check_id == "sys.orphans" or ask(
+                    prompt, explain=functools.partial(self._explain, result)
                 )
             except (typer.Abort, Exception):
                 self._console.print("[dim]Skipped by user.[/dim]")
@@ -409,39 +432,19 @@ class InteractiveAutoFixer:
         return OrphanRemovalPlan(targets, tuple(sorted(packages, key=lambda package: package.name)))
 
     def _fix_sys_cache(self, context: ScanContext, result: CheckResult) -> FixOutcome:
-        if shutil.which("paccache") is not None:
-            if result.details.get("uninstalled_only"):
-                commands = [
-                    (["sudo", "paccache", "-ruk0"], "Cleaning cache of uninstalled packages"),
-                ]
-            else:
-                keep_flag = "-rk1" if result.details.get("keep_versions") == 1 else "-rk2"
-                commands = [
-                    (["sudo", "paccache", keep_flag], "Cleaning pacman package cache"),
-                    (["sudo", "paccache", "-ruk0"], "Cleaning cache of uninstalled packages"),
-                ]
-            outcome = self._run_maintenance_commands(commands)
-            if outcome.changed:
-                return FixOutcome(changed=True, note="Cleaned pacman package cache.")
-            return outcome
-
-        if shutil.which("pacman") is not None:
-            outcome = self._run_maintenance_commands(
-                [(["sudo", "pacman", "-Sc", "--noconfirm"], "Cleaning pacman package cache")]
-            )
-            if outcome.changed:
-                return FixOutcome(changed=True, note="Cleaned pacman package cache.")
-            return outcome
-
-        return FixOutcome(changed=False, note="No pacman cache tools installed.")
+        commands = self._planned_commands(result)
+        if not commands:
+            return FixOutcome(changed=False, note="No pacman cache tools installed.")
+        outcome = self._run_maintenance_commands(commands)
+        if outcome.changed:
+            return FixOutcome(changed=True, note="Cleaned pacman package cache.")
+        return outcome
 
     def _fix_sys_flatpak_unused(self, context: ScanContext, result: CheckResult) -> FixOutcome:
         if shutil.which("flatpak") is None:
             return FixOutcome(changed=False, note="flatpak is not installed.")
 
-        outcome = self._run_maintenance_commands(
-            [(["flatpak", "uninstall", "--unused", "-y"], "Removing unused Flatpak runtimes")]
-        )
+        outcome = self._run_maintenance_commands(self._planned_commands(result))
         if outcome.changed:
             return FixOutcome(changed=True, note="Removed unused Flatpak runtimes.")
         return outcome
@@ -455,7 +458,9 @@ class InteractiveAutoFixer:
         if not sys.stdin.isatty():
             return FixOutcome(False, "Interactive TTY is required to run pacdiff.")
 
-        cmd = ["pacdiff"] if os.geteuid() == 0 else ["sudo", "pacdiff"]
+        ((planned, _),) = self._planned_commands(result)
+        # pacdiff asks per file, so sudo may prompt for a password here.
+        cmd = planned[1:] if os.geteuid() == 0 else planned
         res = subprocess.run(cmd, check=False)
         if res.returncode == 0:
             return FixOutcome(changed=True, note="Reviewed .pacnew files with pacdiff.")
@@ -465,9 +470,7 @@ class InteractiveAutoFixer:
         if shutil.which("journalctl") is None:
             return FixOutcome(changed=False, note="journalctl is not installed.")
 
-        outcome = self._run_maintenance_commands(
-            [(["sudo", "journalctl", "--vacuum-size=1G"], "Vacuuming systemd journal logs to 1G")]
-        )
+        outcome = self._run_maintenance_commands(self._planned_commands(result))
         if outcome.changed:
             return FixOutcome(changed=True, note="Vacuumed systemd journal logs to 1G.")
         return outcome
@@ -486,12 +489,8 @@ class InteractiveAutoFixer:
             if credentials.returncode:
                 return FixOutcome(False, "Sudo authentication failed; no reboot requested.")
 
-        base_reboot = (
-            ["systemctl", "--no-ask-password", "reboot"]
-            if shutil.which("systemctl")
-            else ["reboot"]
-        )
-        cmd = base_reboot if os.geteuid() == 0 else ["sudo", "-n", *base_reboot]
+        ((planned, _),) = self._planned_commands(result)
+        cmd = self._executable(planned)
         self._console.print("  [dim]Requesting system reboot[/dim]")
         try:
             res = subprocess.run(cmd, check=False, timeout=15)
@@ -509,41 +508,11 @@ class InteractiveAutoFixer:
         if shutil.which("systemctl") is None:
             return FixOutcome(changed=False, note="systemctl is not installed.")
 
-        raw_units = result.details.get("failed_units", [])
-        system_units: list[str] = []
-        user_units: list[str] = []
-        for raw in raw_units:
-            if not isinstance(raw, str):
-                continue
-            if raw.endswith(" (user)"):
-                unit = raw[:-7].strip()
-                if _UNIT_NAME_RE.fullmatch(unit):
-                    user_units.append(unit)
-            else:
-                unit = raw.strip()
-                if _UNIT_NAME_RE.fullmatch(unit):
-                    system_units.append(unit)
-
+        system_units, user_units = self._failed_units(result)
         if not system_units and not user_units:
             return FixOutcome(changed=False, note="No valid failed units found to reset.")
 
-        commands: list[tuple[list[str], str]] = []
-        if system_units:
-            commands.append(
-                (
-                    ["sudo", "systemctl", "reset-failed", *system_units],
-                    f"Resetting failed system units ({', '.join(system_units[:2])})",
-                )
-            )
-        user_manager = user_manager_command()
-        if user_units and user_manager is not None:
-            commands.append(
-                (
-                    [*user_manager, "reset-failed", *user_units],
-                    f"Resetting failed user units ({', '.join(user_units[:2])})",
-                )
-            )
-
+        commands = self._planned_commands(result)
         if not commands:
             return FixOutcome(changed=False, note="No user manager is running for root.")
         outcome = self._run_maintenance_commands(commands)
@@ -558,6 +527,14 @@ class InteractiveAutoFixer:
         if spec is None or spec.actionable_key is None:
             return False
         return bool(result.details.get(spec.actionable_key))
+
+    def offers(self, report: ScanReport) -> list[tuple[str, str]]:
+        """Return (check id, question) for each fix apply() would offer."""
+        return [
+            (result.check_id, self._build_prompt_message(result))
+            for result in report.results
+            if self.can_fix(result)
+        ]
 
     def can_fix(self, result: CheckResult) -> bool:
         if result.severity not in {Severity.WARN, Severity.FAIL}:
@@ -587,36 +564,7 @@ class InteractiveAutoFixer:
         return list(result.details.get(spec.targets_key, []))
 
     def _fix_maintenance(self, context: ScanContext, result: CheckResult) -> FixOutcome:
-        commands: list[list[str]] = []
-        if result.check_id == "sys.trim":
-            commands = [
-                ["sudo", "systemctl", "enable", "--now", "fstrim.timer"],
-                ["sudo", "systemctl", "start", "fstrim.service"],
-            ]
-        elif result.check_id == "sys.btrfs":
-            commands = [
-                ["sudo", "btrfs", "scrub", "start", "-B", target]
-                for target in result.details.get("scrub_targets", [])
-                if isinstance(target, str) and target.startswith("/")
-            ]
-        elif result.check_id == "sys.timers":
-            expected = {(timer.unit, timer.scope) for timer in self.config.maintenance.timers}
-            expected.add(("systemd-tmpfiles-clean.timer", "system"))
-            if shutil.which("pacman"):
-                expected.add(("archlinux-keyring-wkd-sync.timer", "system"))
-            for timer in result.details.get("timers", []):
-                if (timer["unit"], timer["scope"]) in expected:
-                    prefix = (
-                        ["systemctl", "--user"]
-                        if timer["scope"] == "user"
-                        else ["sudo", "systemctl"]
-                    )
-                    commands.append([*prefix, "enable", "--now", timer["unit"]])
-        elif result.check_id == "sys.backup":
-            backup = self.config.maintenance.backup
-            if backup:
-                commands = [MaintenanceChecks.service_command(backup.service, backup.scope)]
-        elif result.check_id == "sys.integrity":
+        if result.check_id == "sys.integrity":
             packages = result.details.get("reinstall_packages", [])
             if packages and all(isinstance(p, str) and PACKAGE_RE.fullmatch(p) for p in packages):
                 # Reinstall only after the same safety checks as --sysup.
@@ -633,13 +581,144 @@ class InteractiveAutoFixer:
                     True, "Selected packages reinstalled during a full system upgrade."
                 )
         timeout = None if result.check_id in {"sys.btrfs", "sys.backup"} else 300.0
-        return self._run_maintenance_commands(
-            [
-                (command, self._maintenance_command_label(command, result.check_id))
-                for command in commands
-            ],
-            timeout=timeout,
-        )
+        return self._run_maintenance_commands(self._planned_commands(result), timeout=timeout)
+
+    @staticmethod
+    def _failed_units(result: CheckResult) -> tuple[list[str], list[str]]:
+        system_units: list[str] = []
+        user_units: list[str] = []
+        for raw in result.details.get("failed_units", []):
+            if not isinstance(raw, str):
+                continue
+            if raw.endswith(" (user)"):
+                unit = raw[:-7].strip()
+                if _UNIT_NAME_RE.fullmatch(unit):
+                    user_units.append(unit)
+            else:
+                unit = raw.strip()
+                if _UNIT_NAME_RE.fullmatch(unit):
+                    system_units.append(unit)
+        return system_units, user_units
+
+    def _planned_commands(self, result: CheckResult) -> list[tuple[list[str], str]]:
+        """Return the commands a fix runs, with labels, as a user would type them.
+
+        Both `?` and the fix itself read this plan, so what is shown is what runs.
+        """
+        cid = result.check_id
+        details = result.details
+        commands: list[tuple[list[str], str]] = []
+        if cid == "sys.cache":
+            if shutil.which("paccache") is not None:
+                uninstalled = (
+                    ["sudo", "paccache", "-ruk0"],
+                    "Cleaning cache of uninstalled packages",
+                )
+                if details.get("uninstalled_only"):
+                    return [uninstalled]
+                keep_flag = "-rk1" if details.get("keep_versions") == 1 else "-rk2"
+                return [
+                    (["sudo", "paccache", keep_flag], "Cleaning pacman package cache"),
+                    uninstalled,
+                ]
+            if shutil.which("pacman") is not None:
+                return [(["sudo", "pacman", "-Sc", "--noconfirm"], "Cleaning pacman package cache")]
+        elif cid == "sys.flatpak-unused":
+            return [
+                (["flatpak", "uninstall", "--unused", "-y"], "Removing unused Flatpak runtimes")
+            ]
+        elif cid == "sys.pacnew":
+            return [(["sudo", "pacdiff"], "Reviewing .pacnew files with pacdiff")]
+        elif cid == "sys.journal":
+            return [
+                (["sudo", "journalctl", "--vacuum-size=1G"], "Vacuuming systemd journal logs to 1G")
+            ]
+        elif cid == "sys.reboot":
+            reboot = ["systemctl", "reboot"] if shutil.which("systemctl") else ["reboot"]
+            return [(["sudo", *reboot], "Requesting system reboot")]
+        elif cid == "sys.disk":
+            if shutil.which("paccache") is not None:
+                commands.append((["sudo", "paccache", "-rk2"], "Cleaning pacman package cache"))
+            if shutil.which("journalctl") is not None:
+                commands.append(
+                    (
+                        ["sudo", "journalctl", "--vacuum-size=1G"],
+                        "Vacuuming systemd journal logs to 1G",
+                    )
+                )
+        elif cid == "sys.services":
+            system_units, user_units = self._failed_units(result)
+            if system_units:
+                commands.append(
+                    (
+                        ["sudo", "systemctl", "reset-failed", *system_units],
+                        f"Resetting failed system units ({', '.join(system_units[:2])})",
+                    )
+                )
+            user_manager = user_manager_command()
+            if user_units and user_manager is not None:
+                commands.append(
+                    (
+                        [*user_manager, "reset-failed", *user_units],
+                        f"Resetting failed user units ({', '.join(user_units[:2])})",
+                    )
+                )
+        elif cid in {"sys.trim", "sys.btrfs", "sys.timers", "sys.backup"}:
+            raw: list[list[str]] = []
+            if cid == "sys.trim":
+                raw = [
+                    ["sudo", "systemctl", "enable", "--now", "fstrim.timer"],
+                    ["sudo", "systemctl", "start", "fstrim.service"],
+                ]
+            elif cid == "sys.btrfs":
+                raw = [
+                    ["sudo", "btrfs", "scrub", "start", "-B", target]
+                    for target in details.get("scrub_targets", [])
+                    if isinstance(target, str) and target.startswith("/")
+                ]
+            elif cid == "sys.timers":
+                expected = {(timer.unit, timer.scope) for timer in self.config.maintenance.timers}
+                expected.add(("systemd-tmpfiles-clean.timer", "system"))
+                if shutil.which("pacman"):
+                    expected.add(("archlinux-keyring-wkd-sync.timer", "system"))
+                for timer in details.get("timers", []):
+                    if (timer["unit"], timer["scope"]) in expected:
+                        prefix = (
+                            ["systemctl", "--user"]
+                            if timer["scope"] == "user"
+                            else ["sudo", "systemctl"]
+                        )
+                        raw.append([*prefix, "enable", "--now", timer["unit"]])
+            else:
+                backup = self.config.maintenance.backup
+                if backup:
+                    raw = [MaintenanceChecks.service_command(backup.service, backup.scope)]
+            commands = [(c, self._maintenance_command_label(c, cid)) for c in raw]
+        return commands
+
+    @staticmethod
+    def _executable(command: list[str]) -> list[str]:
+        """Turn a planned command into the one that runs: sudo never stops to ask."""
+        if command[0] == "sudo":
+            command = command[1:] if os.geteuid() == 0 else ["sudo", "-n", *command[1:]]
+        if "systemctl" in command:
+            index = command.index("systemctl") + 1
+            command = [*command[:index], "--no-ask-password", *command[index:]]
+        return command
+
+    def _explain(self, result: CheckResult) -> None:
+        """Answer `?`: the exact commands, then what they change."""
+        text_indent = INDENT + " " * STATUS_WIDTH + GAP
+        self._console.print()
+        for command, _ in self._planned_commands(result):
+            shown = command[1:] if command[0] == "sudo" and os.geteuid() == 0 else command
+            self._console.print(f"{text_indent}{shlex.join(shown)}", markup=False, highlight=False)
+        spec = _FIX_SPECS.get(result.check_id)
+        if spec is not None and spec.effect:
+            self._console.print(
+                f"{text_indent}{spec.effect}", style="dim", markup=False, highlight=False
+            )
+        self._console.print()
 
     def _run_maintenance_commands(
         self,
@@ -677,11 +756,7 @@ class InteractiveAutoFixer:
                 return blocked
 
         for command, label in commands:
-            if command[0] == "sudo":
-                command = command[1:] if os.geteuid() == 0 else ["sudo", "-n", *command[1:]]
-            if "systemctl" in command:
-                index = command.index("systemctl") + 1
-                command = [*command[:index], "--no-ask-password", *command[index:]]
+            command = self._executable(command)
             with self._maintenance_progress(label):
                 try:
                     completed = subprocess.run(
@@ -744,19 +819,11 @@ class InteractiveAutoFixer:
             yield
 
     def _fix_sys_disk(self, context: ScanContext, result: CheckResult) -> FixOutcome:
-        commands: list[tuple[list[str], str]] = []
-        actions: list[str] = []
-        if shutil.which("paccache") is not None:
-            commands.append((["sudo", "paccache", "-rk2"], "Cleaning pacman package cache"))
-            actions.append("cleaned pacman cache")
-        if shutil.which("journalctl") is not None:
-            commands.append(
-                (
-                    ["sudo", "journalctl", "--vacuum-size=1G"],
-                    "Vacuuming systemd journal logs to 1G",
-                )
-            )
-            actions.append("vacuumed journal logs")
+        commands = self._planned_commands(result)
+        actions = [
+            "cleaned pacman cache" if command[1] == "paccache" else "vacuumed journal logs"
+            for command, _ in commands
+        ]
         if not commands:
             return FixOutcome(changed=False, note="No disk cleanup actions available.")
 

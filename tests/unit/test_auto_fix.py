@@ -1,4 +1,5 @@
 import io
+import shlex
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -882,3 +883,130 @@ def test_apply_leaves_terminal_control_to_the_fix_handler(monkeypatch, tmp_path:
     res = new_report.get_result("sys.orphans")
     assert res is not None
     assert res.severity is Severity.PASS
+
+
+# What `?` shows must be exactly what yes runs: one plan feeds both.
+PLANNED_FIXES = [
+    CheckResult(check_id="sys.journal", severity=Severity.WARN, message="4.2 GiB in journal"),
+    CheckResult(check_id="sys.cache", severity=Severity.WARN, message="cache"),
+    CheckResult(
+        check_id="sys.cache",
+        severity=Severity.WARN,
+        message="cache",
+        details={"keep_versions": 1, "saved": "6 GiB"},
+    ),
+    CheckResult(
+        check_id="sys.cache",
+        severity=Severity.WARN,
+        message="c",
+        details={"uninstalled_only": True},
+    ),
+    CheckResult(check_id="sys.disk", severity=Severity.WARN, message="low disk space"),
+    CheckResult(
+        check_id="sys.services",
+        severity=Severity.FAIL,
+        message="2 failed units",
+        details={"failed_units": ["httpd.service", "backup.timer (user)"]},
+    ),
+    CheckResult(
+        check_id="sys.trim",
+        severity=Severity.WARN,
+        message="periodic TRIM timer is inactive",
+        details={"actionable": True},
+    ),
+    CheckResult(
+        check_id="sys.btrfs",
+        severity=Severity.WARN,
+        message="1 Btrfs findings",
+        details={"scrub_targets": ["/"]},
+    ),
+    CheckResult(
+        check_id="sys.timers",
+        severity=Severity.WARN,
+        message="1 scheduled maintenance findings",
+        details={"timers": [{"unit": "systemd-tmpfiles-clean.timer", "scope": "system"}]},
+    ),
+    CheckResult(
+        check_id="sys.flatpak-unused",
+        severity=Severity.WARN,
+        message="unused",
+        details={"unused_count": 2},
+    ),
+]
+
+
+def _as_run(command: list[str]) -> list[str]:
+    """The planned command as _run_maintenance_commands executes it for a user."""
+    if command[0] == "sudo":
+        command = ["sudo", "-n", *command[1:]]
+    if "systemctl" in command:
+        index = command.index("systemctl") + 1
+        command = [*command[:index], "--no-ask-password", *command[index:]]
+    return command
+
+
+@pytest.mark.parametrize("result", PLANNED_FIXES, ids=lambda r: r.check_id)
+def test_question_mark_shows_exactly_the_commands_yes_runs(monkeypatch, tmp_path, result):
+    monkeypatch.setattr("dotdoctor.application.auto_fix.os.geteuid", lambda: 1000)
+    monkeypatch.setattr(
+        "dotdoctor.application.auto_fix.shutil.which", lambda name: f"/usr/bin/{name}"
+    )
+    ran: list[list[str]] = []
+    monkeypatch.setattr(
+        "dotdoctor.application.auto_fix.subprocess.run",
+        lambda cmd, *a, **k: ran.append(cmd) or SimpleNamespace(returncode=0),
+    )
+    replies = iter(["?", "y"])
+    monkeypatch.setattr("dotdoctor.cli.prompt.typer.prompt", lambda text, **k: next(replies))
+    output = io.StringIO()
+    fixer = InteractiveAutoFixer(Console(file=output, width=200))
+    monkeypatch.setattr(fixer, "_verify", lambda r, ctx: r)
+    planned = [command for command, _ in fixer._planned_commands(result)]
+    assert planned
+
+    fixer.apply(ScanReport(profile="system", results=[result]), _context(tmp_path))
+
+    shown = output.getvalue()
+    for command in planned:
+        assert f"        {shlex.join(command)}\n" in shown
+    assert [cmd for cmd in ran if cmd != ["sudo", "-n", "-v"]] == [_as_run(c) for c in planned]
+
+
+def test_question_mark_explains_what_a_fix_changes(monkeypatch, tmp_path):
+    replies = iter(["?", "n"])
+    monkeypatch.setattr("dotdoctor.cli.prompt.typer.prompt", lambda text, **k: next(replies))
+    monkeypatch.setattr(
+        "dotdoctor.application.auto_fix.shutil.which", lambda name: f"/usr/bin/{name}"
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("declining must run nothing")
+
+    monkeypatch.setattr("dotdoctor.application.auto_fix.subprocess.run", forbidden)
+    output = io.StringIO()
+    InteractiveAutoFixer(Console(file=output, width=200)).apply(
+        ScanReport(profile="system", results=[PLANNED_FIXES[0]]), _context(tmp_path)
+    )
+    shown = output.getvalue()
+    assert "        sudo journalctl --vacuum-size=1G\n" in shown
+    assert "Deletes the oldest archived logs until 1G remains." in shown
+    assert "Skipped by user." in shown
+
+
+def test_question_mark_drops_sudo_for_root(monkeypatch, tmp_path):
+    monkeypatch.setattr("dotdoctor.application.auto_fix.os.geteuid", lambda: 0)
+    monkeypatch.setattr(
+        "dotdoctor.application.auto_fix.shutil.which", lambda name: f"/usr/bin/{name}"
+    )
+    output = io.StringIO()
+    InteractiveAutoFixer(Console(file=output, width=200))._explain(PLANNED_FIXES[0])
+    assert "        journalctl --vacuum-size=1G\n" in output.getvalue()
+    assert "sudo" not in output.getvalue()
+
+
+def test_offers_list_each_question_apply_will_ask():
+    fixer = InteractiveAutoFixer(Console())
+    report = ScanReport(profile="system", results=[*UNVERIFIED, PLANNED_FIXES[0]])
+    assert fixer.offers(report) == [
+        ("sys.journal", "Systemd journal size is large. Vacuum journal logs to 1G now?")
+    ]

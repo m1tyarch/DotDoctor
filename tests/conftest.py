@@ -35,6 +35,20 @@ def isolate_legacy_system_tests(
 
     monkeypatch.setattr(maintenance_checks, "systemd_running", lambda: True)
     monkeypatch.setattr(facade, "systemd_running", lambda: True)
+    # Tests answer questions through typer.confirm. A [y/N/?] question (cli.prompt.ask)
+    # reads through typer.prompt, so route its answer to the same typer.confirm, as
+    # patched by the test at the time of asking. Tests of `?` patch typer.prompt.
+    import typer
+
+    original_prompt = typer.prompt
+
+    def answer_through_confirm(text: str, **kwargs: object) -> object:
+        suffix = " [y/N/?]"
+        if text.endswith(suffix):
+            return "y" if typer.confirm(text[: -len(suffix)], default=False) else "n"
+        return original_prompt(text, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(typer, "prompt", answer_through_confirm)
     if request.path.name not in {"test_system_update.py", "test_cli.py"}:
         return
     monkeypatch.setattr(MaintenanceChecks, "registrations", lambda self, context: [])

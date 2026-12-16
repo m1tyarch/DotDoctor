@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from dotdoctor.application.system_update import (
     SystemUpgradeService,
     resolve_category_checks,
 )
+from dotdoctor.cli.prompt import ask
 from dotdoctor.cli.render import (
     format_check_status,
     format_upgrade_preview,
@@ -258,13 +260,32 @@ def _can_prompt() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def _safe_confirm(prompt: str, default: bool = False) -> bool:
+def _safe_confirm(
+    prompt: str, default: bool = False, explain: Callable[[], None] | None = None
+) -> bool:
     if not _can_prompt():
         return False
     try:
+        if explain is not None and not default:
+            return ask(prompt, explain=explain)
         return typer.confirm(prompt, default=default)
     except (typer.Abort, Exception):
         return False
+
+
+def _print_offers(console: Console, offers: list[tuple[str, str]]) -> None:
+    """Answer `?` before fixes: each question that will follow, nothing run yet."""
+    text_indent = INDENT + " " * STATUS_WIDTH + GAP
+    console.print()
+    for check_id, question in offers:
+        console.print(f"{text_indent}{check_id}  {question}", markup=False, highlight=False)
+    console.print(
+        f"{text_indent}Each fix asks again; ? there shows its exact commands.",
+        style=STYLE_MUTED,
+        markup=False,
+        highlight=False,
+    )
+    console.print()
 
 
 def _header_detail() -> str | None:
@@ -714,8 +735,11 @@ def _system_dry_run_impl(
 
     if has_issues and _can_prompt():
         fixer = InteractiveAutoFixer(console, config=loaded_cfg)
-        if any(fixer.can_fix(result) for result in report.results) and _safe_confirm(
-            "Apply fixes for detected issues now?", default=False
+        offers = fixer.offers(report)
+        if offers and _safe_confirm(
+            "Apply fixes for detected issues now?",
+            default=False,
+            explain=lambda: _print_offers(console, offers),
         ):
             report = fixer.apply(report, context)
 

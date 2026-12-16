@@ -8,6 +8,8 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Say in `docs/reference.md` that prompts default to no; it claimed the update
+  and fix prompts default to yes.
 - Call a pending reboot "required" after `--sysup` too. The audit and `--fix` said
   "reboot required" while `--sysup` said "System reboot recommended" for the same
   established cause, such as a running kernel whose modules were replaced.
@@ -90,6 +92,10 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Added
 
+- Answer `?` at a fix prompt (`[y/N/?]`) to see the exact commands the fix would
+  run and one line on what they change, then decide; nothing runs until you answer
+  `y`. `?` at "Apply fixes for detected issues now?" lists the fixes that will be
+  offered. The commands shown and the commands run come from the same plan.
 - Filter out passed checks by default to keep diagnostic reports focused on actionable findings; dynamically hide passing items during live audits. Added `--all` (`-a`) option and `show_all` configuration to display all checks.
 - Show the complete pacman orphan-removal plan, package versions, additional
   dependencies and estimated space to free before confirmation. Revalidate after

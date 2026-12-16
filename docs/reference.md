@@ -20,9 +20,11 @@ dotdoctor
 
 The audit starts without changing packages or starting repairs. After reporting,
 the default command can offer an update and supported fixes; these start only
-after confirmation. The initial update/fix prompts default to yes, so read them
-before pressing Enter. EOF declines these prompts; redirected input can still
-accept actions if it supplies an affirmative answer.
+after confirmation. Every prompt defaults to no, so Enter declines. Fix prompts
+read `[y/N/?]`: `?` lists the fixes to be offered, or, at a single fix, prints
+the exact commands it would run and one line on what they change, then asks
+again without running anything. EOF declines these prompts; redirected input can
+still accept actions if it supplies an affirmative answer.
 
 The current CLI has three modes and the `version` subcommand. The former `scan`,
 `--env`, `--profile`, `python-dev`, and `cpp-dev` interfaces are no longer supported.

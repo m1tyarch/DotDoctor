@@ -65,6 +65,8 @@ SYSTEMD_SCENARIOS: dict[str, tuple[str, ...]] = {
     "sd-clean": (),
     "sd-failed-unit": (_FAILING_UNIT,),
     "sd-timer-off": ("systemctl stop systemd-tmpfiles-clean.timer",),
+    # Answers ? before declining each [y/N/?] question (ENVTEST_EXPLAIN in scenario.py).
+    "sd-explain": (),
     # Real upgrades, inside the container only (scenario.py rolls packages back first).
     "sysup": (),
     "sysup-nothing": (),
@@ -230,6 +232,12 @@ def evaluate(scenario: str, out: Path) -> tuple[dict[str, object], list[str]]:
                 json.dumps(services)
             ):
                 problems.append("failed envtest-broken.service not reported by sys.services")
+        if scenario == "sd-explain":
+            shown = "\n".join(visible_lines(output))
+            if "Each fix asks again" not in shown:
+                problems.append("? before fixes did not list the offered fixes")
+            if not re.search(r"^ {8}sudo \S", shown, re.M):
+                problems.append("? at a fix did not show its commands")
         if scenario == "sd-timer-off":
             timers = results.get("sys.timers", {})
             if timers.get("severity") != "WARN" or "systemd-tmpfiles-clean" not in json.dumps(
@@ -264,7 +272,7 @@ def evaluate(scenario: str, out: Path) -> tuple[dict[str, object], list[str]]:
         long = [
             line
             for line in visible_lines(output)
-            if len(line.rstrip()) > meta["width"] and "[y/N]" not in line
+            if len(line.rstrip()) > meta["width"] and "[y/N" not in line
         ]
         if long:
             problems.append(f"{len(long)} lines wider than {meta['width']} columns")
