@@ -64,6 +64,8 @@ def roll_back(packages: tuple[str, ...]) -> None:
 def prepare(name: str) -> None:
     if name in {"sysup", "audit-accept"}:
         roll_back(ROLLBACK)
+    elif name == "sysup-nothing":  # the image may predate the repositories' latest packages
+        subprocess.run(["pacman", "-Syu", "--noconfirm"], check=True, capture_output=True)
     elif name == "no-contrib":
         subprocess.run(["pacman", "-Rdd", "--noconfirm", "pacman-contrib"], check=True)
     elif name == "no-fakeroot":

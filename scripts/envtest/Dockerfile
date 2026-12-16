@@ -6,6 +6,11 @@ FROM ${BASE}
 RUN pacman -Syu --noconfirm --needed python sudo pacman-contrib fakeroot util-linux glibc-locales \
     && pacman -Scc --noconfirm
 
+# Some images (CachyOS) delete documentation behind pacman's back. Reinstall what
+# pacman reports as missing, so audits see an installed system, not the image's trim.
+RUN missing="$(pacman -Qkq 2>/dev/null | cut -d' ' -f1 | sort -u)" \
+    && if [ -n "$missing" ]; then pacman -S --noconfirm $missing && pacman -Scc --noconfirm; fi
+
 RUN useradd -m tester \
     && useradd -m admin \
     && echo "admin ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/admin
