@@ -860,17 +860,61 @@ def test_news_without_both_dates_stays_unread(monkeypatch, notice, upgrade):
     assert result.details["notices"] == [notice]
 
 
-def test_last_full_upgrade_time_reads_the_latest_pacman_upgrade(tmp_path):
+# Real pacman 7 log lines, captured in a container.
+COMPLETED_UPGRADE = (
+    "[2026-12-15T19:00:00+0100] [PACMAN] Running 'pacman -Syu --noconfirm'\n"
+    "[2026-12-15T19:00:00+0100] [PACMAN] synchronizing package lists\n"
+    "[2026-12-15T19:00:01+0100] [PACMAN] starting full system upgrade\n"
+    "[2026-12-15T19:00:02+0100] [ALPM] transaction started\n"
+    "[2026-12-15T19:00:02+0100] [ALPM] upgraded tzdata (2026e-1 -> 2026f-1)\n"
+    "[2026-12-15T19:00:02+0100] [ALPM] transaction completed\n"
+    "[2026-12-15T19:00:03+0100] [ALPM] running '35-systemd-update.hook'...\n"
+)
+# What a declined `pacman -Syu` and an up-to-date one both leave behind.
+NO_TRANSACTION = (
+    "[2026-12-16T09:36:40+0100] [PACMAN] Running 'pacman -Syu'\n"
+    "[2026-12-16T09:36:41+0100] [PACMAN] synchronizing package lists\n"
+    "[2026-12-16T09:36:42+0100] [PACMAN] starting full system upgrade\n"
+)
+FIRST_UPGRADE = datetime(2026, 12, 15, 18, 0, 1, tzinfo=UTC).timestamp()
+
+
+def test_last_full_upgrade_time_reads_the_latest_completed_upgrade(tmp_path):
+    log = tmp_path / "pacman.log"
+    log.write_text(COMPLETED_UPGRADE, encoding="utf-8")
+    assert readers.last_full_upgrade_time(log) == FIRST_UPGRADE
+
+
+def test_a_declined_upgrade_is_not_a_full_upgrade(tmp_path):
+    log = tmp_path / "pacman.log"
+    log.write_text(COMPLETED_UPGRADE + NO_TRANSACTION, encoding="utf-8")
+    assert readers.last_full_upgrade_time(log) == FIRST_UPGRADE
+
+
+def test_a_later_unrelated_transaction_does_not_complete_a_declined_upgrade(tmp_path):
     log = tmp_path / "pacman.log"
     log.write_text(
-        "[2026-12-15T19:00:00+0100] [PACMAN] starting full system upgrade\n"
-        "[2026-12-15T19:01:00+0100] [ALPM] upgraded bash (5.3-1 -> 5.3-2)\n"
-        "[2026-12-16T09:36:42+0100] [PACMAN] starting full system upgrade\n"
-        "[2026-12-16T09:37:00+0100] [PACMAN] Running 'pacman -U libinput.pkg.tar.zst'\n",
+        COMPLETED_UPGRADE
+        + NO_TRANSACTION
+        + "[2026-12-16T09:37:00+0100] [PACMAN] Running 'pacman -U libinput.pkg.tar.zst'\n"
+        "[2026-12-16T09:37:00+0100] [ALPM] transaction started\n"
+        "[2026-12-16T09:37:01+0100] [ALPM] downgraded libinput (1.33.0-1 -> 1.32.0-2)\n"
+        "[2026-12-16T09:37:01+0100] [ALPM] transaction completed\n",
         encoding="utf-8",
     )
-    expected = datetime(2026, 12, 16, 8, 36, 42, tzinfo=UTC).timestamp()
-    assert readers.last_full_upgrade_time(log) == expected
+    assert readers.last_full_upgrade_time(log) == FIRST_UPGRADE
+
+
+def test_an_interrupted_upgrade_is_not_a_full_upgrade(tmp_path):
+    log = tmp_path / "pacman.log"
+    log.write_text(
+        COMPLETED_UPGRADE
+        + NO_TRANSACTION
+        + "[2026-12-16T09:36:43+0100] [ALPM] transaction started\n"
+        "[2026-12-16T09:36:44+0100] [ALPM] upgraded bash (5.3-1 -> 5.3-2)\n",
+        encoding="utf-8",
+    )
+    assert readers.last_full_upgrade_time(log) == FIRST_UPGRADE
 
 
 @pytest.mark.parametrize("content", [None, "", "[2026-12-16T09:37:00+0100] [ALPM] upgraded x\n"])

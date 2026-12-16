@@ -8,6 +8,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Count only a completed full upgrade when deciding which Arch news is new. pacman
+  logs "starting full system upgrade" before its own question, so declining
+  `pacman -Syu` counted as an upgrade and hid older unread notices.
 - Say in `docs/reference.md` that prompts default to no; it claimed the update
   and fix prompts default to yes.
 - Call a pending reboot "required" after `--sysup` too. The audit and `--fix` said

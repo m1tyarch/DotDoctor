@@ -150,21 +150,36 @@ _PACMAN_LOG_TAIL = 2 * 1024 * 1024
 
 
 def last_full_upgrade_time(pacman_log: Path = PACMAN_LOG) -> float | None:
-    """When pacman last started a full system upgrade (-Syu), or None if unknown."""
+    """When pacman last started a full system upgrade that completed, or None.
+
+    pacman logs "starting full system upgrade" before its own question, so a
+    declined -Syu leaves the same line as an accepted one; so does an upgrade with
+    nothing to do. Only an upgrade whose transaction completed, before pacman ran
+    another command, counts. Without one, an earlier upgrade counts instead, which
+    can only show more news, never hide it.
+    """
     try:
         with pacman_log.open("rb") as stream:
             stream.seek(max(0, pacman_log.stat().st_size - _PACMAN_LOG_TAIL))
             tail = stream.read().decode("utf-8", errors="replace")
     except OSError:
         return None
-    for line in reversed(tail.splitlines()):
+    started: str | None = None
+    completed: str | None = None
+    for line in tail.splitlines():
         match = _FULL_UPGRADE_RE.match(line)
         if match:
-            try:
-                return datetime.fromisoformat(match.group(1)).timestamp()
-            except ValueError:
-                return None
-    return None
+            started = match.group(1)
+        elif " [PACMAN] Running " in line:
+            started = None  # a new command: an unfinished upgrade did not happen
+        elif line.endswith(" [ALPM] transaction completed") and started is not None:
+            completed, started = started, None
+    if completed is None:
+        return None
+    try:
+        return datetime.fromisoformat(completed).timestamp()
+    except ValueError:
+        return None
 
 
 def _rss_date(value: str) -> str | None:
