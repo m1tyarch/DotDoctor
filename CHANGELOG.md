@@ -8,6 +8,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Stop reporting unreadable Btrfs counters as findings. Without cached sudo
+  credentials, sys.btrfs showed `1 Btrfs findings: device statistics unavailable`;
+  it is now an unverified WARN, "Btrfs errors and scrubs not verified (root
+  privileges required)". Its remediation, "inspect Btrfs findings before starting
+  maintenance", is now a command, such as `sudo btrfs scrub start /`.
 - Check the invoking user's systemd units under `sudo dotdoctor`. Root has no user
   manager of its own, so every sudo run reported `WARN sys.services failed units not
   verified (user manager unavailable)` and never saw the user's failed units. Under

@@ -756,6 +756,8 @@ class MaintenanceChecks:
                 verified=False,
             )
         issues: list[str] = []
+        # What btrfs could not tell (no privileges, unknown output) is not a finding.
+        unverified: list[str] = []
         due: list[str] = []
         seen: set[str] = set()
         critical = False
@@ -767,14 +769,14 @@ class MaintenanceChecks:
             target = fs["target"]
             stats = capture(privileged(["btrfs", "device", "stats", target]))
             if stats.returncode:
-                issues.append(f"{target}: device statistics unavailable")
+                unverified.append(f"{target}: device statistics unavailable")
                 continue
             counters = re.findall(
                 r"\.(?:write_io_errs|read_io_errs|flush_io_errs|corruption_errs|generation_errs)\s+(\d+)",
                 stats.stdout,
             )
             if not counters:
-                issues.append(f"{target}: device statistics could not be parsed")
+                unverified.append(f"{target}: device statistics could not be parsed")
                 continue
             if any(int(n) > 0 for n in counters):
                 issues.append(f"{target}: cumulative device errors; inspect before another scrub")
@@ -786,7 +788,7 @@ class MaintenanceChecks:
                 due.append(target)
                 continue
             if scrub.returncode and "no stats available" not in (output + scrub.stderr).lower():
-                issues.append(f"{target}: scrub status unavailable")
+                unverified.append(f"{target}: scrub status unavailable")
                 continue
             uncorrectable = re.search(r"uncorrectable(?:_errors)?\s*:\s*(\d+)", output, re.I)
             if uncorrectable and int(uncorrectable[1]) > 0:
@@ -794,7 +796,7 @@ class MaintenanceChecks:
                 issues.append(f"{target}: uncorrectable scrub errors")
                 continue
             if not uncorrectable:
-                issues.append(f"{target}: scrub error counters could not be verified")
+                unverified.append(f"{target}: scrub error counters could not be verified")
                 continue
             corrected = re.search(r"corrected(?:_errors)?\s*:\s*(\d+)", output, re.I)
             if corrected and int(corrected[1]) > 0:
@@ -815,10 +817,25 @@ class MaintenanceChecks:
                 cid,
                 Severity.FAIL if critical else Severity.WARN,
                 f"{len(issues)} Btrfs findings",
-                "inspect Btrfs findings before starting maintenance",
+                f"sudo btrfs scrub start {due[0]}"
+                if due and not critical
+                else f"sudo btrfs device stats {issues[0].split(': ', 1)[0]}",
                 items=issues,
+                unverified=unverified,
                 scrub_targets=due if not critical else [],
                 blocks_upgrade=critical,
+            )
+        if unverified:
+            target = unverified[0].split(": ", 1)[0]
+            return _result(
+                cid,
+                Severity.WARN,
+                "Btrfs errors and scrubs not verified"
+                + (" (root privileges required)" if os.geteuid() != 0 else ""),
+                f"sudo btrfs device stats {target}; sudo btrfs scrub status {target}",
+                items=unverified,
+                scrub_targets=[],
+                verified=False,
             )
         return _result(
             cid, Severity.PASS, f"{len(seen)} Btrfs filesystems have recent completed scrubs"

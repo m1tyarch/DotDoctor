@@ -1700,3 +1700,56 @@ def test_user_manager_command_reaches_the_invoking_user(monkeypatch, euid, sudo_
     else:
         monkeypatch.setenv("SUDO_USER", sudo_user)
     assert readers.user_manager_command() == expected
+
+
+def _one_btrfs(monkeypatch, capture):
+    monkeypatch.setattr(m.shutil, "which", lambda name: "/bin/btrfs")
+    monkeypatch.setattr(
+        m,
+        "mounted_filesystems",
+        lambda: [{"target": "/", "fstype": "btrfs", "uuid": "u", "source": "/dev/vda2[/@]"}],
+    )
+    monkeypatch.setattr(m, "capture", capture)
+
+
+def test_btrfs_without_privileges_is_unverified_not_a_finding(monkeypatch):
+    from dotdoctor.application.auto_fix import InteractiveAutoFixer
+
+    monkeypatch.setattr(m.os, "geteuid", lambda: 1000)
+    # What `sudo -n` prints when no credentials are cached.
+    _one_btrfs(
+        monkeypatch, lambda cmd, *a: response(returncode=1, stderr="sudo: a password is required")
+    )
+    result = m.MaintenanceChecks().btrfs()
+    assert result.severity == Severity.WARN
+    assert result.details["verified"] is False
+    assert result.message == "Btrfs errors and scrubs not verified (root privileges required)"
+    assert result.remediation == "sudo btrfs device stats /; sudo btrfs scrub status /"
+    assert result.details["items"] == ["/: device statistics unavailable"]
+    assert not InteractiveAutoFixer(Console()).can_fix(result)
+
+
+def test_btrfs_never_scrubbed_names_a_runnable_command(monkeypatch):
+    # Real btrfs-progs 6.x output on a fresh filesystem, as root.
+    stats = "".join(
+        f"[/dev/vda2].{name} 0\n"
+        for name in (
+            "write_io_errs",
+            "read_io_errs",
+            "flush_io_errs",
+            "corruption_errs",
+            "generation_errs",
+        )
+    )
+    scrub = "UUID:             u\n\tno stats available\n"
+
+    def capture(cmd, *args):
+        return response(stats if "stats" in cmd else scrub)
+
+    monkeypatch.setattr(m.os, "geteuid", lambda: 0)
+    _one_btrfs(monkeypatch, capture)
+    result = m.MaintenanceChecks().btrfs()
+    assert result.severity == Severity.WARN
+    assert result.details["items"] == ["/: no completed scrub recorded"]
+    assert result.details["scrub_targets"] == ["/"]
+    assert result.remediation == "sudo btrfs scrub start /"

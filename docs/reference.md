@@ -299,7 +299,9 @@ rejected; inspect `systemctl list-jobs` before retrying. DotDoctor never forces 
 - Btrfs scrub is due after 30 days by default. Scans read saved scrub status and device
   counters; they never start scrub or SMART self-tests. Scrub targets are deduplicated
   by filesystem identity. Device error history requires review; uncorrectable scrub
-  errors and current SMART failures block upgrades rather than trigger repair.
+  errors and current SMART failures block upgrades rather than trigger repair. Counters and
+  scrub status need root (`sudo -n` in a user audit); when they cannot be read,
+  sys.btrfs is an unverified WARN, never a finding.
 - Package file checks use `pacman -Qk`, not a full-content hash scan. `pacman -Dk`
   checks local database consistency. Both have bounded execution times.
 - Security coverage is limited to Arch Security Tracker, including issues without
