@@ -8,6 +8,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Take a pre-update snapshot only when snapper has a `root` config. With snapper
+  installed but not configured, `snapper list-configs` still prints a header and a
+  separator row, which counted as a config: `snapper create` then failed and
+  `--sysup` aborted the update. Such systems now show `SKIP Pre-update snapshot`
+  and update normally.
 - Report systemd checks as SKIP "systemd is not running" where systemd is not the
   init system (distrobox, WSL, containers). sys.timers counted each systemctl
   error as a scheduled maintenance finding and showed its raw two-line text, while

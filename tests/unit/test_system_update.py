@@ -1393,6 +1393,34 @@ def test_parse_package_update_line() -> None:
     assert parse_package_update_line("") is None
 
 
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        # Real snapper 0.13.2 output with no config: header and separator rows.
+        "Config | Subvolume\n-------+----------\n",
+        "config,subvolume\n",
+        # A config for /home only: `snapper create` without -c still needs "root".
+        "config,subvolume\nhome,/home\n",
+    ],
+)
+def test_snapper_without_root_config_is_not_a_snapshot_tool(monkeypatch, stdout) -> None:
+    from dotdoctor.application.system_update import detect_snapshot_tool
+
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(
+        "dotdoctor.application.system_update.shutil.which",
+        lambda name: "/usr/bin/snapper" if name == "snapper" else None,
+    )
+    monkeypatch.setattr("dotdoctor.application.system_update.subprocess.run", run)
+    assert detect_snapshot_tool() is None
+    assert calls == [["snapper", "--csvout", "list-configs"]]
+
+
 def test_detect_snapshot_tool_selection(monkeypatch) -> None:
     from dotdoctor.application.system_update import detect_snapshot_tool
 
@@ -1402,8 +1430,9 @@ def test_detect_snapshot_tool_selection(monkeypatch) -> None:
             return f"/usr/bin/{name}"
         return None
 
+    # Real `snapper --csvout list-configs` output (snapper 0.13.2).
     def fake_run_snapper_ok(*args, **kwargs):
-        return SimpleNamespace(returncode=0, stdout="Config | Subvolume\nroot   | /@\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="config,subvolume\nroot,/\n", stderr="")
 
     monkeypatch.setattr("dotdoctor.application.system_update.shutil.which", fake_which_snapper)
     monkeypatch.setattr("dotdoctor.application.system_update.subprocess.run", fake_run_snapper_ok)
@@ -1411,7 +1440,7 @@ def test_detect_snapshot_tool_selection(monkeypatch) -> None:
 
     # 2. snapper has no configs -> fallback to timeshift
     def fake_run_snapper_no_configs(*args, **kwargs):
-        return SimpleNamespace(returncode=0, stdout="Config | Subvolume\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="config,subvolume\n", stderr="")
 
     monkeypatch.setattr(
         "dotdoctor.application.system_update.subprocess.run",

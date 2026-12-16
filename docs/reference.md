@@ -407,7 +407,7 @@ transactions and interactive fixes use their existing execution paths.
 	- `flatpak`
 	- `fwupdmgr`
 	- `cachyos-rate-mirrors` or `reflector`
-	- `snapper` or `timeshift`
+	- `snapper` with a `root` config, or `timeshift`
 	- `smartmontools` (`smartctl`) for physical disk health
 	- `arch-audit` for Arch Security Tracker advisories
 	- `rebuild-detector` (`checkrebuild`) for foreign package compatibility

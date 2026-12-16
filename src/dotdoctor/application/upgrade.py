@@ -66,13 +66,16 @@ def detect_snapshot_tool() -> str | None:
     if which_fn("snapper") is not None:
         try:
             res = sub_run(
-                ["snapper", "list-configs"],
+                ["snapper", "--csvout", "list-configs"],
                 check=False,
                 capture_output=True,
                 text=True,
                 timeout=5,
             )
-            if res.returncode == 0 and len(res.stdout.strip().splitlines()) > 1:
+            # `snapper create` without -c snapshots the "root" config; with no such
+            # config it fails and would abort the update, so snapper is not set up.
+            configs = {line.split(",", 1)[0] for line in res.stdout.splitlines()[1:]}
+            if res.returncode == 0 and "root" in configs:
                 return "snapper"
         except (OSError, subprocess.SubprocessError):
             pass
