@@ -713,7 +713,7 @@ def test_system_upgrade_prompts_and_reboots_when_needed(monkeypatch, tmp_path: P
     code = service.run(_context(tmp_path), console)
     assert code == 0
     assert reboot_triggered == [True]
-    assert any("System reboot recommended" in m for m in console.messages)
+    assert any("System reboot required" in m for m in console.messages)
 
 
 def test_system_upgrade_declining_reboot_does_not_reboot(monkeypatch, tmp_path: Path) -> None:
@@ -747,7 +747,7 @@ def test_system_upgrade_declining_reboot_does_not_reboot(monkeypatch, tmp_path: 
     code = service.run(_context(tmp_path), console)
     assert code == 0
     assert reboot_triggered == []
-    assert any("System reboot recommended" in m for m in console.messages)
+    assert any("System reboot required" in m for m in console.messages)
 
 
 def test_system_dry_run_warns_when_reboot_required(monkeypatch, tmp_path: Path) -> None:
@@ -796,7 +796,7 @@ def test_system_upgrade_prints_reboot_warning_when_needed(monkeypatch, tmp_path:
 
     code = service.run(_context(tmp_path), console)
     assert code == 0
-    assert any("reboot recommended" in msg.lower() for msg in console.messages)
+    assert any("reboot required" in msg.lower() for msg in console.messages)
     assert any("7.1.11" in msg for msg in console.messages)
 
 

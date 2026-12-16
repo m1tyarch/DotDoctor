@@ -8,6 +8,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Call a pending reboot "required" after `--sysup` too. The audit and `--fix` said
+  "reboot required" while `--sysup` said "System reboot recommended" for the same
+  established cause, such as a running kernel whose modules were replaced.
 - Stop reporting unreadable Btrfs counters as findings. Without cached sudo
   credentials, sys.btrfs showed `1 Btrfs findings: device statistics unavailable`;
   it is now an unverified WARN, "Btrfs errors and scrubs not verified (root

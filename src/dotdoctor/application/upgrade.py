@@ -327,10 +327,10 @@ class SystemUpgradeService:
             reboot_status = reboot_fn()
         if reboot_status.required:
             console.print(
-                f"\n[bold yellow]System reboot recommended:[/bold yellow] "
+                f"\n[bold yellow]System reboot required:[/bold yellow] "
                 f"[yellow]{reboot_status.reason}[/yellow]"
             )
-            if self._confirm("System reboot is recommended. Reboot the system now?"):
+            if self._confirm("System reboot is required. Reboot the system now?"):
                 self._trigger_reboot(console)
         if not ledger.had_error:
             state_cls = getattr(su, "MaintenanceState", MaintenanceState)
