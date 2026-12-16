@@ -253,7 +253,12 @@ success. Missing or unreadable completion history for an active timer uses neutr
 SKIP; an enabled timer or a recorded trigger alone does not prove its service
 succeeded. Confirmed failures, inactive expected timers and overdue verified jobs
 remain WARN. A normal condition-based skip or a job still running does not produce
-a warning. Failure to read the expected unit itself remains a checker error.
+a warning. An expected unit that is not loaded remains a finding; when systemctl
+itself fails, the timer is unverified (WARN with `verified: false`), not a finding.
+
+Without systemd as the init system (no `/run/systemd/system`, as in distrobox, WSL
+or a plain container), `sys.services`, `sys.timers` and `sys.trim` report neutral
+SKIP "systemd is not running" instead of querying systemctl.
 
 Orphan removal, cache cleanup, Flatpak runtime removal, journal cleanup, TRIM,
 scrub, timer and backup fixes show the current action. The longer maintenance

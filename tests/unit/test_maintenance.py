@@ -1597,3 +1597,86 @@ def test_mounts_uses_binary_iec_units(monkeypatch):
     items = result.details["items"]
     assert "/: critically low available space (512.0 KiB free, minimum 500.0 MiB)" in items
     assert "/boot/efi: critically low available space (2.0 MiB free, minimum 9.6 MiB)" in items
+
+
+NOT_BOOTED = (
+    "System has not been booted with systemd as init system (PID 1). Can't operate.\n"
+    "Failed to connect to system scope bus via local transport: Host is down"
+)
+
+
+def test_systemd_running_follows_sd_booted(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(readers.os.path, "isdir", lambda path: seen.append(path) or True)
+    assert readers.systemd_running() is True
+    assert seen == ["/run/systemd/system"]
+
+
+def test_timers_without_systemd_are_skipped_not_findings(monkeypatch):
+    monkeypatch.setattr(m, "systemd_running", lambda: False)
+    result = m.MaintenanceChecks().timers()
+    assert result.severity == Severity.SKIP
+    assert result.message == "systemd is not running"
+    assert result.details["verified"] is False
+    assert result.details["timers"] == []
+
+
+def test_trim_without_systemd_is_skipped_with_one_line(trim_environment, monkeypatch):
+    monkeypatch.setattr(m, "systemd_running", lambda: False)
+    result = m.MaintenanceChecks().trim()
+    assert result.severity == Severity.SKIP
+    assert result.message == "systemd is not running"
+    assert not trim_environment.can_fix(result)
+
+
+def test_failed_systemctl_is_an_unverified_timer_not_a_finding(monkeypatch):
+    from dotdoctor.application.auto_fix import InteractiveAutoFixer
+
+    def props(unit, scope="system", timer=False):
+        raise readers.SystemdUnavailable(NOT_BOOTED)
+
+    monkeypatch.setattr(m, "properties", props)
+    result = m.MaintenanceChecks().timers()
+    assert result.severity == Severity.WARN
+    assert result.details["verified"] is False
+    assert result.message == "expected timers not verified (systemctl failed)"
+    assert result.remediation == "systemctl list-timers --all"
+    assert all("\n" not in item for item in result.details["items"])
+    assert not InteractiveAutoFixer(Console()).can_fix(result)
+
+
+def test_missing_expected_timer_stays_a_finding_beside_unreadable_one(monkeypatch):
+    def props(unit, scope="system", timer=False):
+        if unit == "systemd-tmpfiles-clean.timer":
+            raise ValueError(f"{unit} is not loaded")
+        raise readers.SystemdUnavailable(NOT_BOOTED)
+
+    monkeypatch.setattr(m.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(m, "properties", props)
+    result = m.MaintenanceChecks().timers()
+    assert result.severity == Severity.WARN
+    assert result.message == "1 scheduled maintenance findings"
+    assert result.details["items"] == [
+        "systemd-tmpfiles-clean.timer: systemd-tmpfiles-clean.timer is not loaded"
+    ]
+    assert result.details["unverified_jobs"] == [
+        "archlinux-keyring-wkd-sync.timer: System has not been booted with systemd "
+        "as init system (PID 1). Can't operate."
+    ]
+
+
+def test_trim_reader_error_shows_one_line(trim_environment, monkeypatch):
+    def props(name, **kwargs):
+        raise readers.SystemdUnavailable(NOT_BOOTED)
+
+    monkeypatch.setattr(m, "properties", props)
+    result = m.MaintenanceChecks().trim()
+    assert result.severity == Severity.SKIP
+    assert "\n" not in result.message
+    assert result.message.startswith("TRIM schedule could not be verified: System has not")
+
+
+def test_systemctl_failure_reports_itself_as_systemd_unavailable(monkeypatch):
+    monkeypatch.setattr(readers, "capture", lambda cmd: response(returncode=1, stderr=NOT_BOOTED))
+    with pytest.raises(readers.SystemdUnavailable):
+        readers.properties("fstrim.timer", timer=True)

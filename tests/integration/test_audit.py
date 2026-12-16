@@ -96,6 +96,20 @@ def test_service_manager_partial_access_is_not_clean(monkeypatch, context, unava
     assert result.details["verified"] is False
 
 
+def test_services_without_systemd_are_skipped(monkeypatch, context):
+    monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(s, "systemd_running", lambda: False)
+
+    def forbidden(cmd, **kwargs):
+        raise AssertionError(f"systemctl must not run without systemd: {cmd}")
+
+    monkeypatch.setattr(s, "_run_capture", forbidden)
+    result = s.SystemDryRunService()._check_failed_services(context)
+    assert result.severity == Severity.SKIP
+    assert result.message == "systemd is not running"
+    assert result.details["verified"] is False
+
+
 def test_known_service_failure_survives_partial_access(monkeypatch, context):
     monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(

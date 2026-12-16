@@ -22,12 +22,14 @@ from dotdoctor.domain.models import CheckResult, Severity
 from dotdoctor.infrastructure.maintenance import (
     MaintenanceState,
     ServiceJobFailed,
+    SystemdUnavailable,
     capture,
     fetch_news,
     last_full_upgrade_time,
     properties,
     read_json,
     service_completion_timestamp,
+    systemd_running,
 )
 
 PACKAGE_RE = re.compile(r"^[a-zA-Z0-9@_+][a-zA-Z0-9@_.+\-]*$")
@@ -143,6 +145,16 @@ def mounted_filesystems() -> list[dict[str, Any]]:
     if not isinstance(data, dict) or not isinstance(data.get("filesystems"), list):
         raise ValueError("invalid mount information")
     return [fs for fs in data["filesystems"] if isinstance(fs, dict)]
+
+
+NO_SYSTEMD = "systemd is not running"
+
+
+def _first_line(exc: BaseException) -> str:
+    """systemctl explains one failure over several lines; the first names it."""
+    return next(
+        (line.strip() for line in str(exc).splitlines() if line.strip()), type(exc).__name__
+    )
 
 
 class MaintenanceChecks:
@@ -398,12 +410,15 @@ class MaintenanceChecks:
         ):
             # Weekly OnCalendar plus up to one week of RandomizedDelaySec.
             defaults.append(TimerConfig(unit="archlinux-keyring-wkd-sync.timer", max_age_days=15))
+        if not systemd_running():
+            return _result("sys.timers", Severity.SKIP, NO_SYSTEMD, verified=False, timers=[])
         configs = {
             (config.unit, config.scope): config
             for config in [*defaults, *self.config.maintenance.timers]
         }
         issues: list[str] = []
         unverified: list[str] = []
+        unreadable: list[str] = []
         repairs: list[dict[str, str]] = []
         for config in configs.values():
             try:
@@ -478,17 +493,30 @@ class MaintenanceChecks:
                     age = _age_days(service.get("ExecMainExitTimestamp", ""))
                     if age > config.max_age_days:
                         issues.append(f"{config.unit}: last success {age:.1f} days ago")
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            except (SystemdUnavailable, OSError, subprocess.SubprocessError) as exc:
+                # systemctl failed: nothing about this timer is known, so it is no finding.
+                unreadable.append(f"{config.unit}: {_first_line(exc)}")
+            except ValueError as exc:
                 issues.append(f"{config.unit}: {exc}")
         if issues:
             return _result(
                 "sys.timers",
                 Severity.WARN,
                 f"{len(issues)} scheduled maintenance findings",
-                "inspect the listed timer and service logs",
+                "systemctl list-timers --all",
                 items=issues,
                 timers=repairs,
-                unverified_jobs=unverified,
+                unverified_jobs=[*unreadable, *unverified],
+            )
+        if unreadable:
+            return _result(
+                "sys.timers",
+                Severity.WARN,
+                "expected timers not verified (systemctl failed)",
+                "systemctl list-timers --all",
+                items=[*unreadable, *unverified],
+                timers=[],
+                verified=False,
             )
         if unverified:
             return _result(
@@ -554,10 +582,12 @@ class MaintenanceChecks:
                 **details,
             )
 
+        if not systemd_running():
+            return unverified(NO_SYSTEMD)
         try:
             timer = properties("fstrim.timer", timer=True)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            return unverified(f"TRIM schedule could not be verified: {exc}")
+            return unverified(f"TRIM schedule could not be verified: {_first_line(exc)}")
         if timer.get("ActiveState") in {"inactive", "failed"}:
             return finding(f"periodic TRIM timer is {timer['ActiveState']}")
         if timer.get("ActiveState") != "active":
@@ -566,7 +596,7 @@ class MaintenanceChecks:
         try:
             service = properties("fstrim.service")
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            return unverified(f"TRIM service could not be verified: {exc}")
+            return unverified(f"TRIM service could not be verified: {_first_line(exc)}")
         if service.get("ActiveState") in {"active", "activating", "deactivating"}:
             return unverified("TRIM execution is in progress")
         if (
@@ -620,7 +650,7 @@ class MaintenanceChecks:
         except ServiceJobFailed:
             return finding("last recorded TRIM job failed")
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            return unverified(f"TRIM completion history could not be verified: {exc}")
+            return unverified(f"TRIM completion history could not be verified: {_first_line(exc)}")
         details: dict[str, Any] = {
             "verified": True,
             "last_success": completed,

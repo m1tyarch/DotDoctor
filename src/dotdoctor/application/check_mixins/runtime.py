@@ -10,6 +10,7 @@ from dotdoctor.application.reboot import detect_reboot_status
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, Severity
+from dotdoctor.infrastructure.maintenance import systemd_running
 
 
 class RuntimeChecksMixin:
@@ -82,6 +83,14 @@ class RuntimeChecksMixin:
         which_fn = getattr(su, "shutil", shutil).which
         if which_fn("systemctl") is None:
             return _unverified("sys.services", "systemctl not installed")
+        if not getattr(su, "systemd_running", systemd_running)():
+            return CheckResult(
+                check_id="sys.services",
+                severity=Severity.SKIP,
+                message="systemd is not running",
+                remediation=None,
+                details={"verified": False},
+            )
 
         run_cap = getattr(su, "_run_capture", _run_capture)
         failed_units: list[str] = []

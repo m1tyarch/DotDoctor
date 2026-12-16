@@ -53,6 +53,15 @@ def read_json(command: list[str], timeout: int = 15) -> Any:
     return json.loads(result.stdout)
 
 
+class SystemdUnavailable(ValueError):
+    """systemctl itself failed, so no unit state was read."""
+
+
+def systemd_running() -> bool:
+    """Report whether systemd is the init system, as sd_booted(3) decides it."""
+    return os.path.isdir("/run/systemd/system")
+
+
 def properties(unit: str, scope: str = "system", timer: bool = False) -> dict[str, str]:
     names = [
         "LoadState",
@@ -72,7 +81,7 @@ def properties(unit: str, scope: str = "system", timer: bool = False) -> dict[st
         [*args, "show", unit, "--timestamp=unix", *[f"--property={name}" for name in names]]
     )
     if result.returncode:
-        raise ValueError(result.stderr.strip() or "systemd properties unavailable")
+        raise SystemdUnavailable(result.stderr.strip() or "systemd properties unavailable")
     values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     if values.get("LoadState") != "loaded":
         raise ValueError(f"{unit} is not loaded")

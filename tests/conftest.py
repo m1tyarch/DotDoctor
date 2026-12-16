@@ -29,6 +29,12 @@ def isolate_legacy_system_tests(
     runtime = tmp_path / "runtime"
     runtime.mkdir(mode=0o700)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    # Checks read systemd as running unless a test says otherwise, whatever the host runs.
+    import dotdoctor.application.maintenance as maintenance_checks
+    import dotdoctor.application.system_update as facade
+
+    monkeypatch.setattr(maintenance_checks, "systemd_running", lambda: True)
+    monkeypatch.setattr(facade, "systemd_running", lambda: True)
     if request.path.name not in {"test_system_update.py", "test_cli.py"}:
         return
     monkeypatch.setattr(MaintenanceChecks, "registrations", lambda self, context: [])

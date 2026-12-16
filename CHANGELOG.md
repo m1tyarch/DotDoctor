@@ -8,6 +8,12 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Report systemd checks as SKIP "systemd is not running" where systemd is not the
+  init system (distrobox, WSL, containers). sys.timers counted each systemctl
+  error as a scheduled maintenance finding and showed its raw two-line text, while
+  sys.trim put the same text into its message. A failing systemctl call now leaves
+  a timer unverified instead of reporting a finding, and its remediation is the
+  command `systemctl list-timers --all`.
 - Offer fixes only for findings a check established. When a check could not
   verify its result, `--fix` and the post-update fix prompt asked "System reboot
   is required. Reboot the system now?" for an unknown reboot state, offered to
