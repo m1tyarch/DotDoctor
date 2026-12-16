@@ -1,8 +1,11 @@
-"""Run one DotDoctor audit scenario inside a disposable test container.
+"""Run one DotDoctor scenario inside a disposable test container.
 
-Prepares the condition as root, runs `dotdoctor -v` as the scenario's user and
-records output, exit code and duration in /out. Every [y/N] prompt is declined,
-so the audit never proceeds to an update or a fix.
+Prepares the condition as root, runs DotDoctor as the scenario's user and records
+output, exit code and duration in /out. Audit scenarios decline every [y/N] prompt,
+so they never proceed to an update or a fix. Upgrade scenarios (sysup*,
+audit-accept) roll a few packages back from the Arch Linux Archive, accept every
+prompt except a reboot, and record those packages' versions before and after.
+Real pacman runs here only inside the container.
 """
 
 from __future__ import annotations
@@ -11,20 +14,57 @@ import fcntl
 import json
 import os
 import pty
+import pwd
+import re
 import select
 import struct
 import subprocess
 import sys
 import termios
 import time
+import urllib.request
+from functools import cmp_to_key
 from pathlib import Path
 
 OUT = Path("/out")
 TIMEOUT = 180.0
+UPGRADE_TIMEOUT = 900.0
+UPGRADES = {"sysup", "sysup-nothing", "sysup-offline", "audit-accept"}
+ROLLBACK = ("tzdata", "iana-etc")  # data-only, in every image
+ARCHIVE = "https://archive.archlinux.org/packages"
+
+
+def versions(packages: tuple[str, ...]) -> dict[str, str]:
+    done = subprocess.run(["pacman", "-Q", *packages], capture_output=True, text=True)
+    return dict(line.split() for line in done.stdout.splitlines() if line.strip())
+
+
+def vercmp(a: str, b: str) -> int:
+    return int(subprocess.run(["vercmp", a, b], capture_output=True, text=True).stdout)
+
+
+def roll_back(packages: tuple[str, ...]) -> None:
+    """Install the previous archived version of each package, so updates are pending."""
+    installed = versions(packages)
+    for package in packages:
+        with urllib.request.urlopen(f"{ARCHIVE}/{package[0]}/{package}/", timeout=30) as page:
+            index = page.read().decode()
+        name = re.escape(package)
+        pattern = rf'href="({name}-([^"/]+-[^"/-]+)-(?:x86_64|any)\.pkg\.tar\.zst)"'
+        older = [
+            (version, filename)
+            for filename, version in set(re.findall(pattern, index))
+            if vercmp(version, installed[package]) < 0
+        ]
+        _, filename = max(older, key=cmp_to_key(lambda a, b: vercmp(a[0], b[0])))
+        url = f"{ARCHIVE}/{package[0]}/{package}/{filename}"
+        subprocess.run(["pacman", "-U", "--noconfirm", url], check=True, capture_output=True)
 
 
 def prepare(name: str) -> None:
-    if name == "no-contrib":
+    if name in {"sysup", "audit-accept"}:
+        roll_back(ROLLBACK)
+    elif name == "no-contrib":
         subprocess.run(["pacman", "-Rdd", "--noconfirm", "pacman-contrib"], check=True)
     elif name == "no-fakeroot":
         subprocess.run(["pacman", "-Rdd", "--noconfirm", "fakeroot"], check=True)
@@ -40,6 +80,8 @@ def prepare(name: str) -> None:
 def command_for(name: str) -> tuple[list[str], dict[str, str], bool, int]:
     """Return argv, extra environment, whether to use a terminal, and its width."""
     user = {"root": "root", "sudoer": "admin"}.get(name, "tester")
+    if name in UPGRADES:
+        user = "admin"
     env = {"TERM": "xterm-256color", "LANG": "en_US.UTF-8"}
     tty = name not in {"pipe", "json-stdout"}
     width = 100
@@ -54,21 +96,34 @@ def command_for(name: str) -> tuple[list[str], dict[str, str], bool, int]:
         env["LANG"] = "ru_RU.UTF-8"
     elif name == "json-stdout":
         args = ["dotdoctor", "--json"]
+    elif name.startswith("sysup"):
+        args = ["dotdoctor", "--sysup"]
+    elif name == "audit-accept":
+        args = ["dotdoctor"]
     home = "/root" if user == "root" else f"/home/{user}"
     base_env = {"HOME": home, "USER": user, "LOGNAME": user, "PATH": os.environ["PATH"]}
+    runtime = Path(f"/run/user/{pwd.getpwnam(user).pw_uid}")
+    if runtime.is_dir():  # a running user manager, as in a desktop session
+        base_env["XDG_RUNTIME_DIR"] = str(runtime)
     argv = ["runuser", "-u", user, "--", "env", "-i"]
     argv += [f"{k}={v}" for k, v in {**base_env, **env}.items()]
     return argv + args, env, tty, width
 
 
-def run_tty(argv: list[str], width: int) -> tuple[int, bytes, int]:
+def answer(output: bytes, accept: bool) -> bytes:
+    """Decline, or with accept say yes to everything but a reboot."""
+    prompt = output[: output.rfind(b"[y/N]")].rsplit(b"\n", 1)[-1].lower()
+    return b"y\r" if accept and b"reboot" not in prompt else b"n\r"
+
+
+def run_tty(argv: list[str], width: int, accept: bool, timeout: float) -> tuple[int, bytes, int]:
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp(argv[0], argv)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, width, 0, 0))
     output = b""
     answered = 0
-    deadline = time.monotonic() + TIMEOUT
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         ready, _, _ = select.select([fd], [], [], 0.5)
         if not ready:
@@ -84,7 +139,7 @@ def run_tty(argv: list[str], width: int) -> tuple[int, bytes, int]:
         output += chunk
         if output.count(b"[y/N]") > answered:
             answered = output.count(b"[y/N]")
-            os.write(fd, b"n\r")
+            os.write(fd, answer(output, accept))
     else:
         os.kill(pid, 9)
         output += b"\n[envtest] TIMEOUT\n"
@@ -107,8 +162,14 @@ def main() -> None:
     name = sys.argv[1]
     prepare(name)
     argv, env, tty, width = command_for(name)
+    upgrade = name in UPGRADES
+    before = versions(ROLLBACK)
     started = time.monotonic()
-    code, output, prompts = run_tty(argv, width) if tty else run_pipe(argv)
+    if tty:
+        timeout = UPGRADE_TIMEOUT if upgrade else TIMEOUT
+        code, output, prompts = run_tty(argv, width, upgrade, timeout)
+    else:
+        code, output, prompts = run_pipe(argv)
     duration = time.monotonic() - started
     (OUT / "output.txt").write_bytes(output)
     report = Path("/tmp/report.json")
@@ -119,7 +180,9 @@ def main() -> None:
         "scenario": name,
         "exit_code": code,
         "duration": round(duration, 2),
-        "prompts_declined": prompts,
+        "prompts_answered": prompts,
+        "packages_before": before,
+        "packages_after": versions(ROLLBACK),
         "tty": tty,
         "width": width,
         "env": env,
