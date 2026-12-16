@@ -8,6 +8,10 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- List only Arch news published after the last full system upgrade. A first
+  run reported every item in the feed, some a year old, as unread notices that
+  needed review. Without a publication date or an upgrade record in
+  `/var/log/pacman.log`, every unread notice is still listed.
 - Stop reporting package files a normal user may not read as missing. With
   `/usr/share/polkit-1/rules.d` closed to other users (mode 750, as on Manjaro),
   `pacman -Qkq` lists its systemd rules like missing files, so sys.integrity

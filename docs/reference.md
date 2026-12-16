@@ -131,6 +131,10 @@ lsblk and smartctl. An omitted check provides no health or security coverage.
 actionable findings or concrete checker errors. Missing job history for active
 timers and incomplete advisory metadata use neutral SKIP instead of a warning or
 an invented PASS. SKIP is counted separately, with details in `-v` and JSON.
+`sys.news` lists unread Arch news published after the last full system upgrade
+(the last `starting full system upgrade` in `/var/log/pacman.log`); notices from
+before it belonged to that upgrade. Without a publication date or an upgrade
+record, every unread notice is listed.
 Disabling a maintenance check also removes it from pre/postflight checks; this is
 an explicit coverage override. Separate upgrade guards for connectivity and
 root/boot disk space still run. Disabling a package-manager audit does not omit

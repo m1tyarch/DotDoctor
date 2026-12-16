@@ -24,6 +24,7 @@ from dotdoctor.infrastructure.maintenance import (
     ServiceJobFailed,
     capture,
     fetch_news,
+    last_full_upgrade_time,
     properties,
     read_json,
     service_completion_timestamp,
@@ -53,6 +54,16 @@ def _result(
     return CheckResult(
         check_id=cid, severity=severity, message=message, remediation=remediation, details=details
     )
+
+
+def _published_after(item: dict[str, str], since: float | None) -> bool:
+    """Whether a notice may postdate the last full upgrade; unknown dates count as newer."""
+    if since is None or "published" not in item:
+        return True
+    try:
+        return datetime.fromisoformat(item["published"]).timestamp() > since
+    except ValueError:
+        return True
 
 
 def _permission_denied(path: str) -> bool:
@@ -269,8 +280,14 @@ class MaintenanceChecks:
 
     def news(self) -> CheckResult:
         seen = MaintenanceState().read().get("news", [])
+        # Notices published before the last -Syu were for that upgrade, already done.
+        since = last_full_upgrade_time()
         try:
-            items = [item for item in fetch_news() if item["url"] not in seen]
+            items = [
+                item
+                for item in fetch_news()
+                if item["url"] not in seen and _published_after(item, since)
+            ]
         except (ValueError, OSError):
             return _result(
                 "sys.news",
@@ -288,6 +305,8 @@ class MaintenanceChecks:
                 items=[f"{item['title']} {item['url']}" for item in items],
                 requires_review=True,
             )
+        if since is not None:
+            return _result("sys.news", Severity.PASS, "no Arch notices since the last full upgrade")
         return _result("sys.news", Severity.PASS, "current Arch notices acknowledged")
 
     def backup(self) -> CheckResult:

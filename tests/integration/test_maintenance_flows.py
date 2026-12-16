@@ -574,6 +574,26 @@ def test_feed_reader_validates_items_without_writing_state(monkeypatch, environm
     assert not readers.MaintenanceState().path.exists()
 
 
+def test_feed_reader_keeps_each_publication_date(monkeypatch, environment):
+    payload = (
+        b"<rss><channel>"
+        b"<item><title>Dated</title><link>https://archlinux.org/news/dated/</link>"
+        b"<pubDate>Thu, 10 Dec 2026 13:05:00 +0100</pubDate></item>"
+        b"<item><title>Odd</title><link>https://archlinux.org/news/odd/</link>"
+        b"<pubDate>sometime</pubDate></item>"
+        b"</channel></rss>"
+    )
+    monkeypatch.setattr(readers.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(payload))
+    assert readers.fetch_news() == [
+        {
+            "title": "Dated",
+            "url": "https://archlinux.org/news/dated/",
+            "published": "2026-12-10T12:05:00+00:00",
+        },
+        {"title": "Odd", "url": "https://archlinux.org/news/odd/"},
+    ]
+
+
 def test_feed_reader_bounds_each_network_wait(monkeypatch, environment):
     payload = b"<rss><channel><item><title>Change</title><link>https://archlinux.org/news/change/</link></item></channel></rss>"
     timeouts = []

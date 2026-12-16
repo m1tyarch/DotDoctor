@@ -785,6 +785,76 @@ def test_news_acknowledgement_persists_only_reviewed_links(monkeypatch, tmp_path
     assert oct(m.MaintenanceState().path.stat().st_mode & 0o777) == "0o600"
 
 
+LAST_UPGRADE = datetime(2026, 12, 1, tzinfo=UTC).timestamp()
+OLD_NOTICE = {
+    "title": "Old change",
+    "url": "https://archlinux.org/news/old/",
+    "published": "2026-06-01T12:00:00+00:00",
+}
+NEW_NOTICE = {
+    "title": "New change",
+    "url": "https://archlinux.org/news/new/",
+    "published": "2026-12-10T12:00:00+00:00",
+}
+
+
+def test_news_lists_only_notices_published_after_the_last_full_upgrade(monkeypatch):
+    monkeypatch.setattr(m, "fetch_news", lambda: [NEW_NOTICE, OLD_NOTICE])
+    monkeypatch.setattr(m, "last_full_upgrade_time", lambda: LAST_UPGRADE)
+    result = m.MaintenanceChecks().news()
+    assert result.severity == Severity.WARN
+    assert result.message == "1 unread Arch upgrade notices"
+    assert result.details["notices"] == [NEW_NOTICE]
+
+
+def test_news_published_before_the_last_full_upgrade_passes(monkeypatch):
+    # A first run on an installed system must not report the whole feed as unread.
+    monkeypatch.setattr(m, "fetch_news", lambda: [OLD_NOTICE])
+    monkeypatch.setattr(m, "last_full_upgrade_time", lambda: LAST_UPGRADE)
+    result = m.MaintenanceChecks().news()
+    assert result.severity == Severity.PASS
+    assert result.message == "no Arch notices since the last full upgrade"
+    assert not m.MaintenanceState().path.exists()
+
+
+@pytest.mark.parametrize(
+    "notice,upgrade",
+    [
+        ({"title": "Undated", "url": "https://archlinux.org/news/undated/"}, LAST_UPGRADE),
+        ({**OLD_NOTICE, "published": "not a date"}, LAST_UPGRADE),
+        (OLD_NOTICE, None),
+    ],
+    ids=["no-date", "bad-date", "no-upgrade-history"],
+)
+def test_news_without_both_dates_stays_unread(monkeypatch, notice, upgrade):
+    monkeypatch.setattr(m, "fetch_news", lambda: [notice])
+    monkeypatch.setattr(m, "last_full_upgrade_time", lambda: upgrade)
+    result = m.MaintenanceChecks().news()
+    assert result.severity == Severity.WARN
+    assert result.details["notices"] == [notice]
+
+
+def test_last_full_upgrade_time_reads_the_latest_pacman_upgrade(tmp_path):
+    log = tmp_path / "pacman.log"
+    log.write_text(
+        "[2026-12-15T19:00:00+0100] [PACMAN] starting full system upgrade\n"
+        "[2026-12-15T19:01:00+0100] [ALPM] upgraded bash (5.3-1 -> 5.3-2)\n"
+        "[2026-12-16T09:36:42+0100] [PACMAN] starting full system upgrade\n"
+        "[2026-12-16T09:37:00+0100] [PACMAN] Running 'pacman -U libinput.pkg.tar.zst'\n",
+        encoding="utf-8",
+    )
+    expected = datetime(2026, 12, 16, 8, 36, 42, tzinfo=UTC).timestamp()
+    assert readers.last_full_upgrade_time(log) == expected
+
+
+@pytest.mark.parametrize("content", [None, "", "[2026-12-16T09:37:00+0100] [ALPM] upgraded x\n"])
+def test_last_full_upgrade_time_is_unknown_without_an_upgrade_record(tmp_path, content):
+    log = tmp_path / "pacman.log"
+    if content is not None:
+        log.write_text(content, encoding="utf-8")
+    assert readers.last_full_upgrade_time(log) is None
+
+
 @pytest.mark.parametrize("data", ["{broken", "[]", '{"news": {}}'])
 def test_corrupt_news_state_is_never_a_pass(tmp_path, data):
     state = m.MaintenanceState()

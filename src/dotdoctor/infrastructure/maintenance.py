@@ -3,11 +3,14 @@
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree  # nosec: B405
@@ -118,6 +121,40 @@ def service_completion_timestamp(unit: str, scope: str = "system") -> float | No
     return int(value) / 1_000_000
 
 
+PACMAN_LOG = Path("/var/log/pacman.log")
+_FULL_UPGRADE_RE = re.compile(r"^\[([^\]]+)\] \[PACMAN\] starting full system upgrade$")
+_PACMAN_LOG_TAIL = 2 * 1024 * 1024
+
+
+def last_full_upgrade_time(pacman_log: Path = PACMAN_LOG) -> float | None:
+    """When pacman last started a full system upgrade (-Syu), or None if unknown."""
+    try:
+        with pacman_log.open("rb") as stream:
+            stream.seek(max(0, pacman_log.stat().st_size - _PACMAN_LOG_TAIL))
+            tail = stream.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in reversed(tail.splitlines()):
+        match = _FULL_UPGRADE_RE.match(line)
+        if match:
+            try:
+                return datetime.fromisoformat(match.group(1)).timestamp()
+            except ValueError:
+                return None
+    return None
+
+
+def _rss_date(value: str) -> str | None:
+    """An RSS pubDate as ISO 8601 UTC, or None if it is not a date."""
+    try:
+        published = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=UTC)
+    return published.astimezone(UTC).isoformat()
+
+
 def fetch_news() -> list[dict[str, str]]:
     if current_session() is not None:
         result = capture([sys.executable, "-m", "dotdoctor.infrastructure.news_worker"], 15)
@@ -144,7 +181,11 @@ def fetch_news() -> list[dict[str, str]]:
         title = item.findtext("title", "").strip()
         link = item.findtext("link", "").strip()
         if title and link.startswith("https://archlinux.org/news/"):
-            items.append({"title": title, "url": link})
+            entry = {"title": title, "url": link}
+            published = _rss_date(item.findtext("pubDate", "").strip())
+            if published:
+                entry["published"] = published
+            items.append(entry)
     if not items:
         raise ValueError("news feed contains no valid items")
     return items
