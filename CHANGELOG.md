@@ -6,6 +6,14 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [0.2.0-beta.2] - 2026-12-16
+
+### Changed
+
+- Exit with 1 when the audit or `--fix` leaves a WARN or OUTD finding and no
+  FAIL; 0.2.0-beta.1 exited with 0. Scripts that treated any non-zero exit as a
+  failure now see warnings and pending updates too; FAIL still exits with 2.
+
 ### Fixed
 
 - Count only a completed full upgrade when deciding which Arch news is new. pacman
