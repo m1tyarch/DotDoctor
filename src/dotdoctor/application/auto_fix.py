@@ -20,6 +20,7 @@ from dotdoctor.cli.theme import GAP, INDENT, STATUS_WIDTH, format_status_line
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, ScanReport, Severity
+from dotdoctor.infrastructure.maintenance import user_manager_command
 
 
 @dataclass
@@ -534,14 +535,17 @@ class InteractiveAutoFixer:
                     f"Resetting failed system units ({', '.join(system_units[:2])})",
                 )
             )
-        if user_units:
+        user_manager = user_manager_command()
+        if user_units and user_manager is not None:
             commands.append(
                 (
-                    ["systemctl", "--user", "reset-failed", *user_units],
+                    [*user_manager, "reset-failed", *user_units],
                     f"Resetting failed user units ({', '.join(user_units[:2])})",
                 )
             )
 
+        if not commands:
+            return FixOutcome(changed=False, note="No user manager is running for root.")
         outcome = self._run_maintenance_commands(commands)
         if outcome.changed:
             return FixOutcome(changed=True, note="Reset failed systemd units.")

@@ -77,7 +77,12 @@ from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, ScanReport, Severity
 from dotdoctor.infrastructure.audit_processes import AuditCancelled, AuditSession, check_cancelled
 from dotdoctor.infrastructure.audit_processes import capture as capture_command
-from dotdoctor.infrastructure.maintenance import MaintenanceState, capture, systemd_running
+from dotdoctor.infrastructure.maintenance import (
+    MaintenanceState,
+    capture,
+    systemd_running,
+    user_manager_command,
+)
 
 _ORIGINAL_SUBPROCESS_RUN = subprocess.run
 
@@ -153,5 +158,6 @@ __all__ = [
     "systemd_running",
     "time",
     "typer",
+    "user_manager_command",
     "wait",
 ]

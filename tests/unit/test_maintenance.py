@@ -1680,3 +1680,23 @@ def test_systemctl_failure_reports_itself_as_systemd_unavailable(monkeypatch):
     monkeypatch.setattr(readers, "capture", lambda cmd: response(returncode=1, stderr=NOT_BOOTED))
     with pytest.raises(readers.SystemdUnavailable):
         readers.properties("fstrim.timer", timer=True)
+
+
+@pytest.mark.parametrize(
+    ("euid", "sudo_user", "expected"),
+    [
+        (1000, None, ["systemctl", "--user"]),
+        (1000, "admin", ["systemctl", "--user"]),
+        (0, "admin", ["systemctl", "--user", "--machine=admin@.host"]),
+        (0, None, None),
+        (0, "", None),
+        (0, "root", None),
+    ],
+)
+def test_user_manager_command_reaches_the_invoking_user(monkeypatch, euid, sudo_user, expected):
+    monkeypatch.setattr(readers.os, "geteuid", lambda: euid)
+    if sudo_user is None:
+        monkeypatch.delenv("SUDO_USER", raising=False)
+    else:
+        monkeypatch.setenv("SUDO_USER", sudo_user)
+    assert readers.user_manager_command() == expected

@@ -110,6 +110,50 @@ def test_services_without_systemd_are_skipped(monkeypatch, context):
     assert result.details["verified"] is False
 
 
+def test_services_under_sudo_query_the_invoking_users_manager(monkeypatch, context):
+    monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(
+        s, "user_manager_command", lambda: ["systemctl", "--user", "--machine=admin@.host"]
+    )
+    calls = []
+
+    def capture(cmd, **kwargs):
+        calls.append(cmd)
+        if "--machine=admin@.host" in cmd:
+            # Real output of the invoking user's manager, read through sudo.
+            return completed("broken.service loaded failed failed broken.service\n")
+        return completed("")
+
+    monkeypatch.setattr(s, "_run_capture", capture)
+    result = s.SystemDryRunService()._check_failed_services(context)
+    assert result.severity == Severity.FAIL
+    assert result.details["failed_units"] == ["broken.service (user)"]
+    assert result.details["verified"] is True
+    assert [
+        "systemctl",
+        "--user",
+        "--machine=admin@.host",
+        "--failed",
+        "--no-legend",
+        "--plain",
+    ] in calls
+
+
+def test_services_as_root_check_only_the_system_manager(monkeypatch, context):
+    monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(s, "user_manager_command", lambda: None)
+    calls = []
+
+    def capture(cmd, **kwargs):
+        calls.append(cmd)
+        return completed("")
+
+    monkeypatch.setattr(s, "_run_capture", capture)
+    result = s.SystemDryRunService()._check_failed_services(context)
+    assert result.severity == Severity.PASS
+    assert calls == [["systemctl", "--failed", "--no-legend", "--plain"]]
+
+
 def test_known_service_failure_survives_partial_access(monkeypatch, context):
     monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(

@@ -548,6 +548,39 @@ def test_fix_sys_services(monkeypatch, tmp_path: Path) -> None:
     ]
 
 
+def test_fix_sys_services_under_sudo_resets_the_invoking_users_units(
+    monkeypatch, tmp_path: Path
+) -> None:
+    commands = []
+    monkeypatch.setattr(
+        "dotdoctor.application.auto_fix.shutil.which", lambda name: f"/usr/bin/{name}"
+    )
+    monkeypatch.setattr(
+        "dotdoctor.application.auto_fix.subprocess.run",
+        lambda cmd, *a, **kw: commands.append(cmd) or SimpleNamespace(returncode=0),
+    )
+    monkeypatch.setattr(
+        "dotdoctor.application.auto_fix.user_manager_command",
+        lambda: ["systemctl", "--user", "--machine=admin@.host"],
+    )
+    result = CheckResult(
+        check_id="sys.services",
+        severity=Severity.FAIL,
+        message="1 failed unit",
+        details={"failed_units": ["broken.service (user)"]},
+    )
+    outcome = InteractiveAutoFixer(Console())._fix_sys_services(_context(tmp_path), result)
+    assert outcome.changed is True
+    assert commands[-1] == [
+        "systemctl",
+        "--no-ask-password",
+        "--user",
+        "--machine=admin@.host",
+        "reset-failed",
+        "broken.service",
+    ]
+
+
 def test_fix_sys_services_empty_or_invalid(monkeypatch, tmp_path: Path) -> None:
     context = _context(tmp_path)
     fixer = InteractiveAutoFixer(Console())

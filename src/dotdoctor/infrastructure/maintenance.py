@@ -62,6 +62,20 @@ def systemd_running() -> bool:
     return os.path.isdir("/run/systemd/system")
 
 
+def user_manager_command() -> list[str] | None:
+    """Return the systemctl prefix for the invoking user's manager.
+
+    Root has no user manager of its own: under sudo, reach the invoking user's
+    manager instead; logged in as root, there is none to check.
+    """
+    if os.geteuid() != 0:
+        return ["systemctl", "--user"]
+    sudo_user = os.environ.get("SUDO_USER")
+    if sudo_user in (None, "", "root"):
+        return None
+    return ["systemctl", "--user", f"--machine={sudo_user}@.host"]
+
+
 def properties(unit: str, scope: str = "system", timer: bool = False) -> dict[str, str]:
     names = [
         "LoadState",

@@ -8,6 +8,12 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Check the invoking user's systemd units under `sudo dotdoctor`. Root has no user
+  manager of its own, so every sudo run reported `WARN sys.services failed units not
+  verified (user manager unavailable)` and never saw the user's failed units. Under
+  sudo, sys.services and `--fix` now reach the invoking user's manager through
+  `systemctl --user --machine=<user>@.host`; logged in as root, only system units
+  are checked.
 - Take a pre-update snapshot only when snapper has a `root` config. With snapper
   installed but not configured, `snapper list-configs` still prints a header and a
   separator row, which counted as a config: `snapper create` then failed and

@@ -10,7 +10,7 @@ from dotdoctor.application.reboot import detect_reboot_status
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, Severity
-from dotdoctor.infrastructure.maintenance import systemd_running
+from dotdoctor.infrastructure.maintenance import systemd_running, user_manager_command
 
 
 class RuntimeChecksMixin:
@@ -108,11 +108,15 @@ class RuntimeChecksMixin:
         else:
             unavailable.append("system")
 
-        user_res = run_cap(
-            ["systemctl", "--user", "--failed", "--no-legend", "--plain"],
-            timeout=10,
+        user_manager = getattr(su, "user_manager_command", user_manager_command)()
+        user_res = (
+            run_cap([*user_manager, "--failed", "--no-legend", "--plain"], timeout=10)
+            if user_manager is not None
+            else None
         )
-        if user_res.completed and user_res.completed.returncode == 0:
+        if user_res is None:
+            pass  # logged in as root: no user manager exists to report failures
+        elif user_res.completed and user_res.completed.returncode == 0:
             for line in user_res.completed.stdout.splitlines():
                 parts = line.strip().split()
                 if parts:

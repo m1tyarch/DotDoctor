@@ -84,7 +84,7 @@ def prepare(name: str) -> None:
 
 def command_for(name: str) -> tuple[list[str], dict[str, str], bool, int]:
     """Return argv, extra environment, whether to use a terminal, and its width."""
-    user = {"root": "root", "sudoer": "admin"}.get(name, "tester")
+    user = {"root": "root", "sudoer": "admin", "sudo": "admin"}.get(name, "tester")
     if name in UPGRADES:
         user = "admin"
     env = {"TERM": "xterm-256color", "LANG": "en_US.UTF-8"}
@@ -112,6 +112,8 @@ def command_for(name: str) -> tuple[list[str], dict[str, str], bool, int]:
         base_env["XDG_RUNTIME_DIR"] = str(runtime)
     argv = ["runuser", "-u", user, "--", "env", "-i"]
     argv += [f"{k}={v}" for k, v in {**base_env, **env}.items()]
+    if name == "sudo":  # run the audit through sudo, as `sudo dotdoctor`
+        args = ["sudo", *args]
     return argv + args, env, tty, width
 
 

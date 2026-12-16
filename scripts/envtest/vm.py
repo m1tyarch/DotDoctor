@@ -299,7 +299,13 @@ def common_problems(meta: dict[str, object], out: Path) -> list[str]:
 
 def scenario_audit(vm: Vm, out: Path) -> list[str]:
     problems: list[str] = []
-    for case in ("user", "root"):
+    vm.run(  # a failed unit in admin's user manager, which sudo must still see
+        "sudo -u admin XDG_RUNTIME_DIR=/run/user/$(id -u admin) sh -c 'mkdir -p"
+        ' ~/.config/systemd/user && printf "[Service]\\nExecStart=/usr/bin/false\\n"'
+        " > ~/.config/systemd/user/envtest-broken.service && systemctl --user daemon-reload"
+        " && systemctl --user start envtest-broken.service; true'"
+    )
+    for case in ("user", "root", "sudo"):
         meta = run_scenario(vm, case, out / case)
         problems += [f"{case}: {p}" for p in common_problems(meta, out / case)]
         reboot = result(meta, "sys.reboot")
@@ -307,6 +313,15 @@ def scenario_audit(vm: Vm, out: Path) -> list[str]:
             problems.append(
                 f"{case}: sys.reboot {reboot.get('severity')} after a clean boot:"
                 f" {reboot.get('message')}"
+            )
+        services = result(meta, "sys.services")
+        if case == "sudo" and "envtest-broken.service (user)" not in services.get(
+            "details", {}
+        ).get("failed_units", []):
+            problems.append(f"sudo: the invoking user's failed unit is missing: {services}")
+        if case == "root" and services.get("severity") != "PASS":
+            problems.append(
+                f"root: sys.services {services.get('severity')}: {services.get('message')}"
             )
         for check_id in ("sys.services", "sys.trim", "sys.btrfs", "sys.timers"):
             r = result(meta, check_id)
