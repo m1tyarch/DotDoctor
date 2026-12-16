@@ -5,7 +5,8 @@ output, exit code and duration in /out. Audit scenarios decline every [y/N] prom
 so they never proceed to an update or a fix. Upgrade scenarios (sysup*,
 audit-accept) roll a few packages back from the Arch Linux Archive, accept every
 prompt except a reboot, and record those packages' versions before and after.
-Real pacman runs here only inside the container.
+sysup-prepared upgrades whatever the caller rolled back (vm.py: the kernel).
+Real pacman runs here only inside the container or a disposable test VM.
 """
 
 from __future__ import annotations
@@ -26,11 +27,13 @@ import urllib.request
 from functools import cmp_to_key
 from pathlib import Path
 
-OUT = Path("/out")
+OUT = Path(os.environ.get("ENVTEST_OUT", "/out"))
 TIMEOUT = 180.0
 UPGRADE_TIMEOUT = 900.0
-UPGRADES = {"sysup", "sysup-nothing", "sysup-offline", "audit-accept"}
+UPGRADES = {"sysup", "sysup-nothing", "sysup-offline", "sysup-prepared", "audit-accept"}
 ROLLBACK = ("tzdata", "iana-etc")  # data-only, in every image
+# Packages whose versions meta.json records; a VM run tracks the kernel instead.
+TRACKED = tuple(os.environ.get("ENVTEST_TRACK", " ".join(ROLLBACK)).split())
 ARCHIVE = "https://archive.archlinux.org/packages"
 
 
@@ -162,10 +165,12 @@ def run_pipe(argv: list[str]) -> tuple[int, bytes, int]:
 
 def main() -> None:
     name = sys.argv[1]
+    # A VM runs several scenarios: never pick up an earlier run's report.
+    Path("/tmp/report.json").unlink(missing_ok=True)
     prepare(name)
     argv, env, tty, width = command_for(name)
     upgrade = name in UPGRADES
-    before = versions(ROLLBACK)
+    before = versions(TRACKED)
     started = time.monotonic()
     if tty:
         timeout = UPGRADE_TIMEOUT if upgrade else TIMEOUT
@@ -184,7 +189,7 @@ def main() -> None:
         "duration": round(duration, 2),
         "prompts_answered": prompts,
         "packages_before": before,
-        "packages_after": versions(ROLLBACK),
+        "packages_after": versions(TRACKED),
         "tty": tty,
         "width": width,
         "env": env,
