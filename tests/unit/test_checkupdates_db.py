@@ -182,3 +182,68 @@ def test_without_a_private_runtime_dir_checkupdates_keeps_its_default_database(
     assert result.severity is Severity.PASS
     assert len(checkupdates_calls) == 1
     assert "CHECKUPDATES_DB" not in checkupdates_calls[0]["env"]
+
+
+def _private_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    database = runtime / "dotdoctor" / "checkup-db"
+    (database / "sync").mkdir(parents=True)
+    os.chmod(runtime / "dotdoctor", 0o700)
+    return database
+
+
+def _pacman(monkeypatch, stdout="", returncode=0):
+    from dotdoctor.infrastructure import checkupdates_db
+
+    calls = []
+
+    def capture(command, timeout, input_str=None, env=None):
+        calls.append((command, env))
+        return SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(checkupdates_db, "capture", capture)
+    return calls
+
+
+def test_download_size_sums_what_pacman_would_fetch(tmp_path, monkeypatch):
+    from dotdoctor.infrastructure.checkupdates_db import pending_download_bytes
+
+    database = _private_db(tmp_path, monkeypatch)
+    # Real `pacman -Sup --print-format %s` output: cached packages report 0.
+    calls = _pacman(monkeypatch, "411435\n0\n0\n")
+    assert pending_download_bytes() == 411435
+    ((command, env),) = calls
+    assert command == [
+        "pacman",
+        "-Sup",
+        "--dbpath",
+        str(database),
+        "--logfile",
+        "/dev/null",
+        "--print-format",
+        "%s",
+    ]
+    assert env is not None and env["LC_ALL"] == "C"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode"),
+    [("", 1), ("error: failed to init transaction\n", 1), ("12\nnot a size\n", 0)],
+)
+def test_download_size_is_unknown_when_pacman_cannot_say(tmp_path, monkeypatch, stdout, returncode):
+    from dotdoctor.infrastructure.checkupdates_db import pending_download_bytes
+
+    _private_db(tmp_path, monkeypatch)
+    _pacman(monkeypatch, stdout, returncode)
+    assert pending_download_bytes() is None
+
+
+def test_download_size_needs_the_synced_private_database(tmp_path, monkeypatch):
+    from dotdoctor.infrastructure.checkupdates_db import pending_download_bytes
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "relative")
+    calls = _pacman(monkeypatch, "5\n")
+    assert pending_download_bytes() is None
+    assert calls == []

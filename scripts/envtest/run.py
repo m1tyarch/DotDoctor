@@ -240,6 +240,13 @@ def evaluate(scenario: str, out: Path) -> tuple[dict[str, object], list[str]]:
             shown = "\n".join(visible_lines(output))
             if not re.search(r"^ {8}sudo pacman -Syu --noconfirm$", shown, re.M):
                 problems.append("? before the update did not show the pacman command")
+            if not re.search(
+                r"^ {8}(Downloads .* of official packages"
+                r"|Official packages are already downloaded)",
+                shown,
+                re.M,
+            ):
+                problems.append("? before the update did not show the download size")
         if scenario == "sd-explain":
             shown = "\n".join(visible_lines(output))
             if "Each fix asks again" not in shown:

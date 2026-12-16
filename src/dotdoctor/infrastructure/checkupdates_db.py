@@ -10,12 +10,13 @@ audits wait for each other rather than reporting a failure that did not happen.
 import fcntl
 import os
 import stat
+import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from dotdoctor.infrastructure.audit_processes import check_cancelled
+from dotdoctor.infrastructure.audit_processes import capture, check_cancelled
 
 _POLL_SECONDS = 0.1
 
@@ -87,3 +88,38 @@ def checkupdates_database(deadline: float) -> Iterator[Path | None]:
         yield database
     finally:
         os.close(fd)
+
+
+def pending_download_bytes(wait_seconds: float = 5.0) -> int | None:
+    """Bytes pacman would download for the pending official updates, or None.
+
+    Reads the private database the audit's checkupdates just synced, so it needs no
+    root and no network; packages already in the cache count as 0, as pacman's own
+    "Total Download Size" does. AUR builds and Flatpak are not included.
+    """
+    try:
+        with checkupdates_database(time.monotonic() + wait_seconds) as database:
+            if database is None or not (database / "sync").is_dir():
+                return None
+            result = capture(
+                [
+                    "pacman",
+                    "-Sup",
+                    "--dbpath",
+                    str(database),
+                    "--logfile",
+                    "/dev/null",
+                    "--print-format",
+                    "%s",
+                ],
+                10,
+                env={**os.environ, "LC_ALL": "C"},
+            )
+    except (CheckupdatesBusy, OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode:
+        return None
+    sizes = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if not all(size.isdigit() for size in sizes):
+        return None
+    return sum(int(size) for size in sizes)

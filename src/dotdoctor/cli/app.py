@@ -47,6 +47,7 @@ from dotdoctor.cli.theme import (
 )
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, ScanReport, Severity
+from dotdoctor.infrastructure.checkupdates_db import pending_download_bytes
 from dotdoctor.infrastructure.config_loader import ConfigError, load_config
 from dotdoctor.infrastructure.maintenance import MaintenanceState
 
@@ -710,7 +711,7 @@ def _system_dry_run_impl(
 
         def explain_update() -> None:
             shown_plans.append(upgrade_service.plan(context))
-            print_upgrade_plan(console, shown_plans[-1])
+            print_upgrade_plan(console, shown_plans[-1], pending_download_bytes())
 
         if _safe_confirm("Update everything now?", default=False, explain=explain_update):
             console.print()

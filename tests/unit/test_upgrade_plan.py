@@ -216,6 +216,7 @@ def test_update_after_question_mark_runs_the_plan_it_showed(monkeypatch):
     replies = iter(["?", "y"])
     monkeypatch.setattr("dotdoctor.cli.prompt.typer.prompt", lambda text, **k: next(replies))
     monkeypatch.setattr("dotdoctor.cli.app.SystemUpgradeService", Upgrade)
+    monkeypatch.setattr("dotdoctor.cli.app.pending_download_bytes", lambda: 48 * 1024**2)
     monkeypatch.setattr("dotdoctor.cli.app.load_config", lambda *a: DotDoctorConfig())
     monkeypatch.setattr(updates.SystemDryRunService, "build_tasks", lambda *a, **kw: [])
     outdated = ScanReport(
@@ -236,3 +237,45 @@ def test_update_after_question_mark_runs_the_plan_it_showed(monkeypatch):
     assert result.exit_code == 0, result.output
     assert received == [shown]
     assert "sudo pacman -Syu --noconfirm" in result.output
+    assert "Downloads 48.0 MiB of official packages." in result.output
+
+
+@pytest.mark.parametrize(
+    ("download", "aur", "expected"),
+    [
+        (411435, False, "Downloads 401.8 KiB of official packages."),
+        (0, False, "Official packages are already downloaded."),
+        (
+            3 * 1024**2,
+            True,
+            "Downloads 3.0 MiB of official packages; AUR builds not counted.",
+        ),
+    ],
+)
+def test_question_mark_shows_the_download_after_the_package_command(
+    monkeypatch, download, aur, expected
+):
+    from dataclasses import replace
+
+    from dotdoctor.application.upgrade import PlannedStep, _commands
+    from dotdoctor.cli.render import print_upgrade_plan
+
+    monkeypatch.setattr("dotdoctor.cli.render.os.geteuid", lambda: 1000)
+    plan = _plan()
+    if aur:
+        title = "System and AUR update (paru)"
+        command = ["paru", "-Syu", "--noconfirm", "--sudoloop"]
+        plan = replace(plan, packages=PlannedStep(title, _commands((command, title))))
+    out = io.StringIO()
+    print_upgrade_plan(Console(file=out, width=100), plan, download)
+    rows = [row.strip() for row in out.getvalue().splitlines() if row.strip()]
+    package_row = next(i for i, row in enumerate(rows) if "-Syu" in row)
+    assert rows[package_row + 1] == expected
+
+
+def test_unknown_download_is_left_out(monkeypatch):
+    from dotdoctor.cli.render import print_upgrade_plan
+
+    out = io.StringIO()
+    print_upgrade_plan(Console(file=out, width=100), _plan(), None)
+    assert "Download" not in out.getvalue() and "downloaded" not in out.getvalue()

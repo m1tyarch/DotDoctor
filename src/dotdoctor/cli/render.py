@@ -170,7 +170,21 @@ def format_upgrade_preview(
     return preview
 
 
-def print_upgrade_plan(console: Console, plan: UpgradePlan) -> None:
+def _download_line(plan: UpgradePlan, download_bytes: int) -> str:
+    uncounted = []
+    if "AUR" in plan.packages.title:
+        uncounted.append("AUR builds")
+    if any(step.title == "Flatpak update" and step.commands for step in plan.optional):
+        uncounted.append("Flatpak")
+    extra = f"; {' and '.join(uncounted)} not counted" if uncounted else ""
+    if download_bytes == 0:
+        return f"Official packages are already downloaded{extra}."
+    return f"Downloads {_format_bytes(download_bytes)} of official packages{extra}."
+
+
+def print_upgrade_plan(
+    console: Console, plan: UpgradePlan, download_bytes: int | None = None
+) -> None:
     """Answer `?` before an update: the exact commands, in order, and how to undo."""
     indent = " " * PREFIX_LEN
     root = os.geteuid() == 0
@@ -208,7 +222,11 @@ def print_upgrade_plan(console: Console, plan: UpgradePlan) -> None:
         line("If a signing-key update is pending, it is installed first.", muted=True)
     if plan.packages.note:
         line(plan.packages.note, muted=True)
-    for step in [plan.packages, *plan.optional]:
+    for parts, _ in plan.packages.commands:
+        command(parts)
+    if download_bytes is not None and plan.packages.commands:
+        line(_download_line(plan, download_bytes), muted=True)
+    for step in plan.optional:
         for parts, _ in step.commands:
             command(parts)
     skipped = [

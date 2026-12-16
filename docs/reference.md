@@ -25,8 +25,10 @@ and fix prompts read `[y/N/?]`, and `?` answers before anything runs, then asks
 again as a plain `[y/N]`:
 
 - At "Update everything now?" it prints the --sysup plan: the snapshot, mirror,
-  package and cleanup commands in order, the stages skipped, and the undo command
-  when a snapshot is taken. Accepting runs exactly that plan.
+  package and cleanup commands in order, how much the official packages download
+  (cached ones count as 0; AUR builds and Flatpak are not counted), the stages
+  skipped, and the undo command when a snapshot is taken. Accepting runs exactly
+  that plan.
 - At "Apply fixes for detected issues now?" it lists the fixes to be offered.
 - At a single fix it prints the exact commands and one line on what they change. EOF declines these prompts; redirected input can
 still accept actions if it supplies an affirmative answer.
