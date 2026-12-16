@@ -67,7 +67,8 @@ jobs:
 
   archlinux-pkgbuild:
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    # The official Arch image on GHCR: Docker Hub rate-limits shared runner IPs (429).
+    container: ghcr.io/archlinux/archlinux:base-devel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
