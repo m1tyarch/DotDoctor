@@ -986,6 +986,63 @@ def test_integrity_filters_native_repair_targets(monkeypatch):
     assert result.details["reinstall_packages"] == ["bash"]
 
 
+POLKIT_RULES = "/usr/share/polkit-1/rules.d"
+
+
+def test_integrity_unreadable_files_are_not_missing(monkeypatch):
+    # Real pacman -Qkq output as a normal user on Manjaro, where rules.d is mode 750
+    # root:polkitd: the files exist, -q prints no warning and the exit code is 1.
+    stdout = (
+        f"systemd {POLKIT_RULES}/empower.rules\nsystemd {POLKIT_RULES}/systemd-networkd.rules\n"
+    )
+
+    def capture(cmd, *args):
+        assert cmd[:2] == ["pacman", "-Qkq"], "no repair targets without missing files"
+        return response(stdout, 1)
+
+    monkeypatch.setattr(m, "capture", capture)
+    monkeypatch.setattr(m, "_permission_denied", lambda path: path.startswith(POLKIT_RULES))
+    result = m.MaintenanceChecks().integrity()
+    assert result.severity == Severity.PASS
+    assert "2 not readable without root" in result.message
+    assert result.details["unreadable_files"] == 2
+    assert "packages" not in result.details
+
+
+def test_integrity_reports_only_missing_files_beside_unreadable_ones(monkeypatch):
+    stdout = f"bash /usr/bin/bash\nsystemd {POLKIT_RULES}/empower.rules\n"
+
+    def capture(cmd, *args):
+        if cmd[:2] == ["pacman", "-Qkq"]:
+            return response(stdout, 1)
+        assert cmd == ["pacman", "-Qnq", "--", "bash"]
+        return response("bash\n")
+
+    monkeypatch.setattr(m, "capture", capture)
+    monkeypatch.setattr(m, "_permission_denied", lambda path: path.startswith(POLKIT_RULES))
+    result = m.MaintenanceChecks().integrity()
+    assert result.severity == Severity.FAIL
+    assert result.message == "1 packages have missing files"
+    assert result.details["packages"] == ["bash"]
+    assert result.details["reinstall_packages"] == ["bash"]
+    assert result.details["items"] == ["bash /usr/bin/bash"]
+    assert result.details["unreadable_files"] == 1
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may look up any path")
+def test_permission_denied_tells_unreadable_from_missing(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "rules").write_text("", encoding="utf-8")
+    locked.chmod(0o600)  # no search permission: names inside cannot be looked up
+    try:
+        assert m._permission_denied(str(locked / "rules")) is True
+        assert m._permission_denied(str(tmp_path / "absent")) is False
+        assert m._permission_denied(str(tmp_path)) is False
+    finally:
+        locked.chmod(0o700)
+
+
 def test_integrity_failed_empty_output_is_unknown(monkeypatch):
     monkeypatch.setattr(m, "capture", lambda *args: response("", 1))
     checks = m.MaintenanceChecks()

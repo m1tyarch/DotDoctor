@@ -55,6 +55,17 @@ def _result(
     )
 
 
+def _permission_denied(path: str) -> bool:
+    """Whether this user may not look up path, so it may exist without our seeing it."""
+    try:
+        os.lstat(path)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def timestamp(value: str | int | float) -> float:
     if isinstance(value, (int, float)):
         if isinstance(value, bool) or not math.isfinite(value):
@@ -892,7 +903,12 @@ class MaintenanceChecks:
 
     def integrity(self) -> CheckResult:
         result = capture(["pacman", "-Qkq"], self.config.maintenance.integrity_timeout_seconds)
-        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        # pacman -Qkq lists a file it may not stat (in a 750 directory, as a normal user)
+        # exactly like a missing one, and -q hides the warning that tells them apart.
+        reported = [line for line in result.stdout.splitlines() if line.strip()]
+        unreadable = {line for line in reported if _permission_denied(line.partition(" ")[2])}
+        lines = [line for line in reported if line not in unreadable]
+        extra: dict[str, Any] = {"unreadable_files": len(unreadable)} if unreadable else {}
         packages = sorted(
             {
                 line.split()[0]
@@ -900,7 +916,7 @@ class MaintenanceChecks:
                 if len(line.split()) >= 2 and PACKAGE_RE.fullmatch(line.split()[0])
             }
         )
-        if result.returncode and not packages:
+        if result.returncode and not packages and not unreadable:
             raise ValueError(result.stderr.strip() or "package file check failed")
         if packages:
             # Limit auto-reinstallation to native packages, without guessing foreign provenance.
@@ -916,9 +932,14 @@ class MaintenanceChecks:
                 reinstall_packages=official,
                 items=lines[:20],
                 blocks_upgrade=False,
+                **extra,
             )
+        note = f"; {len(unreadable)} not readable without root" if unreadable else ""
         return _result(
-            "sys.integrity", Severity.PASS, "package files present (contents not hashed)"
+            "sys.integrity",
+            Severity.PASS,
+            f"package files present (contents not hashed{note})",
+            **extra,
         )
 
     def rebuild(self) -> CheckResult:

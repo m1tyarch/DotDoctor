@@ -8,6 +8,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Stop reporting package files a normal user may not read as missing. With
+  `/usr/share/polkit-1/rules.d` closed to other users (mode 750, as on Manjaro),
+  `pacman -Qkq` lists its systemd rules like missing files, so sys.integrity
+  failed and `--fix` offered to reinstall systemd. Such files now pass, with the
+  number not readable without root in the message and in `unreadable_files`.
 - Show a "Checking system after update" spinner while `--sysup` looks for
   `.pacnew` files and runs its post-update checks. These took about a second
   with nothing on screen, so the upgrade looked stalled just before its summary.
