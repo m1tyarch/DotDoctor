@@ -115,6 +115,38 @@ class _UpgradeLedger:
                 self.any_updates = True
 
 
+@dataclass(frozen=True)
+class PlannedStep:
+    """One --sysup stage: the commands it runs (with titles), or why it is skipped."""
+
+    title: str
+    commands: tuple[tuple[tuple[str, ...], str], ...] = ()
+    skip_detail: str | None = None
+    # A skipped stage that shows no SKIP line (paccache: cleanup is incidental).
+    record_skip: bool = True
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class UpgradePlan:
+    """What --sysup will do, decided before it starts.
+
+    `?` prints this plan and the update executes it, so what is shown is what runs.
+    Recovery after a failure (mirror refresh, signing keys, retry) is not planned.
+    """
+
+    snapshot: PlannedStep
+    snapshot_tool: str | None
+    mirrors: PlannedStep
+    keyring_checked: bool
+    packages: PlannedStep
+    optional: tuple[PlannedStep, ...]
+
+
+def _commands(*pairs: tuple[list[str], str]) -> tuple[tuple[tuple[str, ...], str], ...]:
+    return tuple((tuple(command), title) for command, title in pairs)
+
+
 class SystemUpgradeService:
     """Runs sequential interactive system update commands."""
 
@@ -162,14 +194,188 @@ class SystemUpgradeService:
         finally:
             stop_event.set()
 
-    def run(self, context: ScanContext, console: Console) -> int:
+    def run(self, context: ScanContext, console: Console, plan: UpgradePlan | None = None) -> int:
+        """Run the update; with `plan`, exactly the plan a `?` showed."""
         with self._sudo_keepalive():
             try:
-                return self._run_impl(context, console)
+                return self._run_impl(context, console, plan)
             finally:
                 emit_osc_progress(console, None, state=0)
 
-    def _run_impl(self, context: ScanContext, console: Console) -> int:
+    def plan(self, context: ScanContext) -> UpgradePlan:
+        """Decide every stage up front; nothing here changes the system."""
+        tool = (
+            getattr(su, "detect_snapshot_tool", self._snapshot_tool_fn)()
+            if self._snapshot_tool_fn is detect_snapshot_tool
+            else self._snapshot_tool_fn()
+        )
+        return UpgradePlan(
+            snapshot=self._plan_snapshot(tool),
+            snapshot_tool=tool if tool in {"snapper", "timeshift"} else None,
+            mirrors=self._plan_mirrors(),
+            keyring_checked=self._keyring_applicable(),
+            packages=self._plan_packages(),
+            optional=self._plan_optional(context),
+        )
+
+    @staticmethod
+    def _plan_snapshot(tool: str | None) -> PlannedStep:
+        if tool == "snapper":
+            return PlannedStep(
+                "Pre-update snapshot (snapper)",
+                _commands(
+                    (
+                        [
+                            "sudo",
+                            "snapper",
+                            "create",
+                            "-d",
+                            "dotdoctor pre-sysup",
+                            "-t",
+                            "single",
+                            "-p",
+                        ],
+                        "Pre-update snapshot (snapper)",
+                    )
+                ),
+            )
+        if tool == "timeshift":
+            command = [
+                "sudo",
+                "timeshift",
+                "--create",
+                "--comments",
+                "dotdoctor pre-sysup",
+                "--tags",
+                "D",
+            ]
+            return PlannedStep(
+                "Pre-update snapshot (timeshift)",
+                _commands((command, "Pre-update snapshot (timeshift)")),
+            )
+        return PlannedStep("Pre-update snapshot", skip_detail="(no snapshot tool configured)")
+
+    @staticmethod
+    def _plan_mirrors() -> PlannedStep:
+        which_fn = getattr(su, "shutil", shutil).which
+        if which_fn("cachyos-rate-mirrors") is not None:
+            return PlannedStep(
+                "Mirror refresh", _commands((["sudo", "cachyos-rate-mirrors"], "Mirror refresh"))
+            )
+        if which_fn("reflector") is not None:
+            command = [
+                "sudo",
+                "reflector",
+                "--latest",
+                "5",
+                "--protocol",
+                "https",
+                "--sort",
+                "rate",
+                "--save",
+                "/etc/pacman.d/mirrorlist",
+            ]
+            return PlannedStep("Mirror refresh", _commands((command, "Mirror refresh")))
+        return PlannedStep("Mirror refresh", skip_detail="(no supported mirror tool installed)")
+
+    def _plan_packages(self) -> PlannedStep:
+        aur_helper = (
+            getattr(su, "detect_aur_helper", self._aur_helper_fn)()
+            if self._aur_helper_fn is detect_aur_helper
+            else self._aur_helper_fn()
+        )
+        note = None
+        if aur_helper in {"paru", "yay"} and os.geteuid() == 0:
+            note = (
+                f"Running as root; skipping {aur_helper} "
+                "(AUR helpers cannot build packages as root)."
+            )
+            aur_helper = None
+        if aur_helper == "paru":
+            command = ["paru", "-Syu", "--noconfirm", "--sudoloop"]
+            title = "System and AUR update (paru)"
+        elif aur_helper == "yay":
+            command = [
+                "yay",
+                "-Syu",
+                "--noconfirm",
+                "--sudoloop",
+                "--answerclean",
+                "None",
+                "--answerdiff",
+                "None",
+            ]
+            title = "System and AUR update (yay)"
+        elif getattr(su, "shutil", shutil).which("pacman") is not None:
+            command = ["sudo", "pacman", "-Syu", "--noconfirm"]
+            title = "System update (pacman)"
+        else:
+            return PlannedStep(
+                "Package update", skip_detail="(no supported package manager installed)", note=note
+            )
+        if self.reinstall_packages:
+            command += ["--", *self.reinstall_packages]
+        return PlannedStep(title, _commands((command, title)), note=note)
+
+    @staticmethod
+    def _plan_optional(context: ScanContext) -> tuple[PlannedStep, ...]:
+        which_fn = getattr(su, "shutil", shutil).which
+
+        def stage(
+            title: str, available: bool, *pairs: tuple[list[str], str], **kw: Any
+        ) -> PlannedStep:
+            if available:
+                return PlannedStep(title, _commands(*pairs))
+            return PlannedStep(
+                title,
+                skip_detail=kw.get("skip_detail", "(not installed)"),
+                record_skip=kw.get("record_skip", True),
+            )
+
+        omz_upgrade = context.home / ".oh-my-zsh" / "tools" / "upgrade.sh"
+        omz_exists = omz_upgrade.exists()
+        omz_as_root = omz_exists and os.geteuid() == 0
+        return (
+            stage(
+                "Flatpak update",
+                which_fn("flatpak") is not None,
+                (["flatpak", "update", "-y"], "Flatpak update"),
+                (["flatpak", "uninstall", "--unused", "-y"], "Flatpak cleanup (unused runtimes)"),
+            ),
+            stage(
+                "Pacman cache cleanup",
+                which_fn("paccache") is not None,
+                (["sudo", "paccache", "-rk2"], "Pacman cache cleanup (keep 2 versions)"),
+                (["sudo", "paccache", "-ruk0"], "Pacman cache cleanup (uninstalled packages)"),
+                record_skip=False,
+            ),
+            stage(
+                "Oh-My-Zsh update",
+                omz_exists and not omz_as_root,
+                (["sh", str(omz_upgrade)], "Oh-My-Zsh update"),
+                skip_detail=(
+                    "(skipped: cannot run shell script as root)"
+                    if omz_as_root
+                    else "(not installed)"
+                ),
+            ),
+            stage(
+                "Firmware update",
+                which_fn("fwupdmgr") is not None,
+                (["fwupdmgr", "update", "-y"], "Firmware update"),
+            ),
+        )
+
+    def _keyring_applicable(self) -> bool:
+        """Whether --sysup looks for a pending signing-key update before the upgrade."""
+        if "sys.keyring" in {cid.replace(":", ".") for cid in self.config.disabled_checks}:
+            return False
+        which_fn = getattr(su, "shutil", shutil).which
+        return bool(which_fn("pacman") and which_fn("checkupdates"))
+
+    def _run_impl(
+        self, context: ScanContext, console: Console, plan: UpgradePlan | None = None
+    ) -> int:
         # Authentication is the first operation after upgrade confirmation.
         # All guards still run before snapshots or package/system mutations.
         if os.geteuid() != 0:
@@ -227,9 +433,11 @@ class SystemUpgradeService:
         emit_osc_progress(console, int(100 * 1 / total_stages), state=1)
         if not self._maintenance_preflight(context, console):
             return 2
+        if plan is None:  # direct --sysup: decide the stages once the guards passed
+            plan = self.plan(context)
 
         emit_osc_progress(console, int(100 * 2 / total_stages), state=1)
-        snap_err, snap_status, created_snap = self._create_pre_update_snapshot(console)
+        snap_err, snap_status, created_snap = self._create_pre_update_snapshot(console, plan)
         ledger.record_status(snap_status, err=snap_err)
 
         if snap_err:
@@ -245,7 +453,7 @@ class SystemUpgradeService:
             return 2
 
         emit_osc_progress(console, int(100 * 3 / total_stages), state=1)
-        mirror_err, mirror_status = self._refresh_mirrors(console)
+        mirror_err, mirror_status = self._refresh_mirrors(console, plan.mirrors)
         ledger.record_status(mirror_status, err=mirror_err)
 
         # Prepare a newly available keyring before the full upgrade. Never leave a
@@ -257,11 +465,13 @@ class SystemUpgradeService:
         ledger.any_updates |= self._keyring_updated
 
         emit_osc_progress(console, int(100 * 5 / total_stages), state=1)
-        pkg_exit = self._run_package_upgrade_stage(console, console_width, ledger, created_snap)
+        pkg_exit = self._run_package_upgrade_stage(
+            console, console_width, ledger, created_snap, plan.packages
+        )
         if pkg_exit is not None:
             return pkg_exit
 
-        self._run_post_package_stages(context, console, console_width, ledger, total_stages)
+        self._run_post_package_stages(plan, console, console_width, ledger, total_stages)
 
         emit_osc_progress(console, int(100 * 10 / total_stages), state=1)
         pacnew_error = False
@@ -346,50 +556,16 @@ class SystemUpgradeService:
         console_width: int,
         ledger: _UpgradeLedger,
         created_snap: str | None,
+        step: PlannedStep,
     ) -> int | None:
-        aur_helper = (
-            getattr(su, "detect_aur_helper", self._aur_helper_fn)()
-            if self._aur_helper_fn is detect_aur_helper
-            else self._aur_helper_fn()
-        )
-        update_cmd: list[str] | None = None
-        update_title = "System update"
-
-        if aur_helper in {"paru", "yay"} and os.geteuid() == 0:
-            console.print(
-                f"  [yellow]Warning: Running as root; skipping {aur_helper} "
-                f"(AUR helpers cannot build packages as root).[/yellow]"
-            )
-            aur_helper = None
-
-        if aur_helper == "paru":
-            update_cmd = ["paru", "-Syu", "--noconfirm", "--sudoloop"]
-            update_title = "System and AUR update (paru)"
-        elif aur_helper == "yay":
-            update_cmd = [
-                "yay",
-                "-Syu",
-                "--noconfirm",
-                "--sudoloop",
-                "--answerclean",
-                "None",
-                "--answerdiff",
-                "None",
-            ]
-            update_title = "System and AUR update (yay)"
-        elif getattr(su, "shutil", shutil).which("pacman") is not None:
-            update_cmd = ["sudo", "pacman", "-Syu", "--noconfirm"]
-            update_title = "System update (pacman)"
-
-        if update_cmd is None:
-            self._print_skip(
-                console, "Package update", "(no supported package manager installed)", console_width
-            )
+        if step.note:
+            console.print(f"  [yellow]Warning: {escape(step.note)}[/yellow]")
+        if not step.commands:
+            self._print_skip(console, step.title, step.skip_detail or "", console_width)
             ledger.skip_count += 1
             return None
-
-        if self.reinstall_packages:
-            update_cmd += ["--", *self.reinstall_packages]
+        ((planned, update_title),) = step.commands
+        update_cmd = list(planned)
         aur_error, is_net_failure, aur_updated = self._run_step(update_cmd, console, update_title)
         if aur_error and re.search(
             r"marginal trust|unknown trust|unknown public key|"
@@ -475,66 +651,24 @@ class SystemUpgradeService:
 
     def _run_post_package_stages(
         self,
-        context: ScanContext,
+        plan: UpgradePlan,
         console: Console,
         console_width: int,
         ledger: _UpgradeLedger,
         total_stages: int,
     ) -> None:
-        which_fn = getattr(su, "shutil", shutil).which
-
-        emit_osc_progress(console, int(100 * 6 / total_stages), state=1)
-        self._run_optional_stage(
-            console,
-            console_width,
-            ledger,
-            (
-                (["flatpak", "update", "-y"], "Flatpak update"),
-                (["flatpak", "uninstall", "--unused", "-y"], "Flatpak cleanup (unused runtimes)"),
-            ),
-            "Flatpak update",
-            available=which_fn("flatpak") is not None,
-        )
-
-        emit_osc_progress(console, int(100 * 7 / total_stages), state=1)
-        self._run_optional_stage(
-            console,
-            console_width,
-            ledger,
-            (
-                (["sudo", "paccache", "-rk2"], "Pacman cache cleanup (keep 2 versions)"),
-                (["sudo", "paccache", "-ruk0"], "Pacman cache cleanup (uninstalled packages)"),
-            ),
-            "Pacman cache cleanup",
-            available=which_fn("paccache") is not None,
-            record_skip=False,
-        )
-
-        emit_osc_progress(console, int(100 * 8 / total_stages), state=1)
-        omz_upgrade = context.home / ".oh-my-zsh" / "tools" / "upgrade.sh"
-        omz_exists = omz_upgrade.exists()
-        omz_as_root = omz_exists and os.geteuid() == 0
-        self._run_optional_stage(
-            console,
-            console_width,
-            ledger,
-            ((["sh", str(omz_upgrade)], "Oh-My-Zsh update"),),
-            "Oh-My-Zsh update",
-            available=omz_exists and not omz_as_root,
-            skip_detail=(
-                "(skipped: cannot run shell script as root)" if omz_as_root else "(not installed)"
-            ),
-        )
-
-        emit_osc_progress(console, int(100 * 9 / total_stages), state=1)
-        self._run_optional_stage(
-            console,
-            console_width,
-            ledger,
-            ((["fwupdmgr", "update", "-y"], "Firmware update"),),
-            "Firmware update",
-            available=which_fn("fwupdmgr") is not None,
-        )
+        for number, step in enumerate(plan.optional, start=6):
+            emit_osc_progress(console, int(100 * number / total_stages), state=1)
+            self._run_optional_stage(
+                console,
+                console_width,
+                ledger,
+                tuple((list(command), title) for command, title in step.commands),
+                step.title,
+                available=bool(step.commands),
+                skip_detail=step.skip_detail or "(not installed)",
+                record_skip=step.record_skip,
+            )
 
     def _render_postflight(
         self,
@@ -725,7 +859,7 @@ class SystemUpgradeService:
             return True
         if not getattr(su, "shutil", shutil).which("pacman"):
             return True
-        if not force and not getattr(su, "shutil", shutil).which("checkupdates"):
+        if not force and not self._keyring_applicable():
             return True
         try:
             keyrings = self.config.maintenance.keyring_packages
@@ -792,77 +926,35 @@ class SystemUpgradeService:
                     successful = False
         return successful
 
-    def _create_pre_update_snapshot(self, console: Console) -> tuple[bool, str, str | None]:
+    def _create_pre_update_snapshot(
+        self, console: Console, plan: UpgradePlan
+    ) -> tuple[bool, str, str | None]:
         console_width = getattr(console, "width", 80) or 80
-        tool = (
-            getattr(su, "detect_snapshot_tool", self._snapshot_tool_fn)()
-            if self._snapshot_tool_fn is detect_snapshot_tool
-            else self._snapshot_tool_fn()
-        )
-        if tool == "snapper":
-            cmd = ["sudo", "snapper", "create", "-d", "dotdoctor pre-sysup", "-t", "single", "-p"]
-            err, _, _ = self._run_step(cmd, console, "Pre-update snapshot (snapper)")
+        step = plan.snapshot
+        if step.commands:
+            ((command, title),) = step.commands
+            err, _, _ = self._run_step(list(command), console, title)
             if err:
                 return True, "fail", None
-            return False, "done", "snapper"
-        if tool == "timeshift":
-            cmd = [
-                "sudo",
-                "timeshift",
-                "--create",
-                "--comments",
-                "dotdoctor pre-sysup",
-                "--tags",
-                "D",
-            ]
-            err, _, _ = self._run_step(cmd, console, "Pre-update snapshot (timeshift)")
-            if err:
-                return True, "fail", None
-            return False, "done", "timeshift"
-
+            return False, "done", plan.snapshot_tool
         for line_text in format_status_line(
-            STATUS_SKIP,
-            "Pre-update snapshot",
-            detail="(no snapshot tool configured)",
-            width=console_width,
+            STATUS_SKIP, step.title, detail=step.skip_detail, width=console_width
         ):
             console.print(line_text)
         return False, "skip", None
 
-    def _refresh_mirrors(self, console: Console) -> tuple[bool, str]:
+    def _refresh_mirrors(
+        self, console: Console, step: PlannedStep | None = None
+    ) -> tuple[bool, str]:
+        # Recovery after a mirror failure plans afresh; the first refresh runs the plan.
+        step = step or self._plan_mirrors()
         console_width = getattr(console, "width", 80) or 80
-        if getattr(su, "shutil", shutil).which("cachyos-rate-mirrors") is not None:
-            had_error, _, _ = self._run_step(
-                ["sudo", "cachyos-rate-mirrors"],
-                console,
-                "Mirror refresh",
-            )
+        if step.commands:
+            ((command, title),) = step.commands
+            had_error, _, _ = self._run_step(list(command), console, title)
             return had_error, "fail" if had_error else "done"
-
-        if getattr(su, "shutil", shutil).which("reflector") is not None:
-            had_error, _, _ = self._run_step(
-                [
-                    "sudo",
-                    "reflector",
-                    "--latest",
-                    "5",
-                    "--protocol",
-                    "https",
-                    "--sort",
-                    "rate",
-                    "--save",
-                    "/etc/pacman.d/mirrorlist",
-                ],
-                console,
-                "Mirror refresh",
-            )
-            return had_error, "fail" if had_error else "done"
-
         for line_text in format_status_line(
-            STATUS_SKIP,
-            "Mirror refresh",
-            detail="(no supported mirror tool installed)",
-            width=console_width,
+            STATUS_SKIP, step.title, detail=step.skip_detail, width=console_width
         ):
             console.print(line_text)
         return False, "skip"
