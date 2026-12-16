@@ -20,10 +20,15 @@ dotdoctor
 
 The audit starts without changing packages or starting repairs. After reporting,
 the default command can offer an update and supported fixes; these start only
-after confirmation. Every prompt defaults to no, so Enter declines. Fix prompts
-read `[y/N/?]`: `?` lists the fixes to be offered, or, at a single fix, prints
-the exact commands it would run and one line on what they change, then asks
-again as a plain `[y/N]` without running anything. EOF declines these prompts; redirected input can
+after confirmation. Every prompt defaults to no, so Enter declines. The update
+and fix prompts read `[y/N/?]`, and `?` answers before anything runs, then asks
+again as a plain `[y/N]`:
+
+- At "Update everything now?" it prints the --sysup plan: the snapshot, mirror,
+  package and cleanup commands in order, the stages skipped, and the undo command
+  when a snapshot is taken. Accepting runs exactly that plan.
+- At "Apply fixes for detected issues now?" it lists the fixes to be offered.
+- At a single fix it prints the exact commands and one line on what they change. EOF declines these prompts; redirected input can
 still accept actions if it supplies an affirmative answer.
 
 The current CLI has three modes and the `version` subcommand. The former `scan`,

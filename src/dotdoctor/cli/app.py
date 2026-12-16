@@ -26,10 +26,12 @@ from dotdoctor.application.system_update import (
     SystemUpgradeService,
     resolve_category_checks,
 )
+from dotdoctor.application.upgrade import UpgradePlan
 from dotdoctor.cli.prompt import ask
 from dotdoctor.cli.render import (
     format_check_status,
     format_upgrade_preview,
+    print_upgrade_plan,
     render_terminal_report,
 )
 from dotdoctor.cli.theme import (
@@ -702,12 +704,24 @@ def _system_dry_run_impl(
         )
         if preview is not None:
             console.print(Text(preview, style=STYLE_MUTED))
-        if _safe_confirm("Update everything now?", default=False):
+        upgrade_service = SystemUpgradeService(config=loaded_cfg)
+        # Planned only when asked: `?` costs nothing to anyone who answers directly.
+        shown_plans: list[UpgradePlan] = []
+
+        def explain_update() -> None:
+            shown_plans.append(upgrade_service.plan(context))
+            print_upgrade_plan(console, shown_plans[-1])
+
+        if _safe_confirm("Update everything now?", default=False, explain=explain_update):
             console.print()
             console.print(format_header("system update", detail=_header_detail()))
             console.print()
-            upgrade_service = SystemUpgradeService(config=loaded_cfg)
-            upgrade_code = upgrade_service.run(context, console)
+            # What `?` showed is what runs; without `?` the update plans for itself.
+            upgrade_code = (
+                upgrade_service.run(context, console, plan=shown_plans[-1])
+                if shown_plans
+                else upgrade_service.run(context, console)
+            )
             if upgrade_code:
                 _export_json_report(report, json_output, console, silent_on_success=True)
                 raise typer.Exit(code=upgrade_code)

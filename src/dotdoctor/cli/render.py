@@ -1,4 +1,6 @@
 import math
+import os
+import shlex
 import textwrap
 from collections.abc import Sequence
 from typing import Any
@@ -8,6 +10,7 @@ from rich.text import Text
 
 from dotdoctor.application.disk import _format_bytes
 from dotdoctor.application.reboot import is_critical_reboot_package
+from dotdoctor.application.upgrade import UpgradePlan
 from dotdoctor.cli.theme import (
     PREFIX_LEN,
     STATUS_FAIL,
@@ -165,6 +168,64 @@ def format_upgrade_preview(
         preview = f"{preview} · reboot likely ({crit_text})"
 
     return preview
+
+
+def print_upgrade_plan(console: Console, plan: UpgradePlan) -> None:
+    """Answer `?` before an update: the exact commands, in order, and how to undo."""
+    indent = " " * PREFIX_LEN
+    root = os.geteuid() == 0
+
+    width = min(72, max(40, (console.width or 80) - len(indent)))
+
+    def line(text: str, muted: bool = False) -> None:
+        # A command stays on one line for copying; prose wraps at the text column.
+        rows = textwrap.wrap(text, width=width) if muted else [text]
+        for row in rows:
+            console.print(
+                f"{indent}{row}",
+                style=STYLE_MUTED if muted else None,
+                markup=False,
+                highlight=False,
+                soft_wrap=True,
+            )
+
+    def command(parts: Sequence[str]) -> None:
+        shown = parts[1:] if root and parts and parts[0] == "sudo" else parts
+        line(shlex.join(shown))
+
+    console.print()
+    line(
+        "First checks network, disk space and Arch news; each can stop the update "
+        "before anything changes.",
+        muted=True,
+    )
+    console.print()
+    steps = [plan.snapshot, plan.mirrors]
+    for step in steps:
+        for parts, _ in step.commands:
+            command(parts)
+    if plan.keyring_checked:
+        line("If a signing-key update is pending, it is installed first.", muted=True)
+    if plan.packages.note:
+        line(plan.packages.note, muted=True)
+    for step in [plan.packages, *plan.optional]:
+        for parts, _ in step.commands:
+            command(parts)
+    skipped = [
+        step.title
+        for step in [plan.snapshot, plan.mirrors, plan.packages, *plan.optional]
+        if not step.commands and step.record_skip
+    ]
+    if skipped:
+        line("Skipped: " + ", ".join(skipped), muted=True)
+    undo = {
+        "snapper": "sudo snapper rollback",
+        "timeshift": "sudo timeshift --restore",
+    }.get(plan.snapshot_tool or "")
+    if undo:
+        console.print()
+        line(f"Undo: {undo}", muted=True)
+    console.print()
 
 
 def format_summary(

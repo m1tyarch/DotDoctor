@@ -32,7 +32,7 @@ pipx install git+https://github.com/m1tyarch/DotDoctor.git
 
 | Command | Behavior | Privileges |
 | --- | --- | --- |
-| `dotdoctor` | Parallel read-only scan across enabled checks. On TTY, prompts to run upgrades or fixes when findings exist (`[y/N]`). | Regular user |
+| `dotdoctor` | Parallel read-only scan across enabled checks. On TTY, prompts to run upgrades or fixes when findings exist (`[y/N/?]`; `?` shows the plan first). | Regular user |
 | `dotdoctor --sysup` (`-u`) | Pre-flight checks → snapshot (`snapper`/`timeshift`) → mirrors → keyring → `paru`/`yay`/`pacman -Syu` → Flatpak → `paccache` → Oh-My-Zsh → `fwupd` → `.pacnew` and post-flight checks. | `sudo` (cached up front) |
 | `dotdoctor --fix` (`-f`) | Interactive remediation (`[y/N/?]`, where `?` shows the exact commands first) for cache, orphans, unused Flatpaks, `.pacnew`, journal, failed units, TRIM, Btrfs scrub, timers, backups, and missing package files. | `sudo` per action |
 

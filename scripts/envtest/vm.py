@@ -38,7 +38,7 @@ from run import build_wheel, visible_lines  # noqa: E402
 CACHE = Path.home() / ".cache" / "dotdoctor-envtest" / "vm"
 IMAGE_URL = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
 IMAGE = CACHE / "Arch-Linux-x86_64-cloudimg.qcow2"
-SCENARIOS = ["vm-audit", "vm-kernel", "vm-snapper", "vm-snapper-unconfigured"]
+SCENARIOS = ["vm-audit", "vm-kernel", "vm-snapper", "vm-snapper-unconfigured", "vm-explain"]
 GUEST_OUT = "/var/tmp/envtest-out"
 BOOT_TIMEOUT = 300.0
 
@@ -410,12 +410,36 @@ def scenario_snapper_unconfigured(vm: Vm, out: Path) -> list[str]:
     return problems
 
 
-SETUP = {"vm-snapper": "snapper", "vm-snapper-unconfigured": "snapper"}  # extra packages
+SETUP = {  # extra packages
+    "vm-snapper": "snapper",
+    "vm-snapper-unconfigured": "snapper",
+    "vm-explain": "snapper",
+}
+
+
+def scenario_explain(vm: Vm, out: Path) -> list[str]:
+    """`?` before the update shows the snapshot and undo, and that plan is what runs."""
+    vm.run("sudo snapper -c root create-config /")
+    meta = run_scenario(vm, "audit-explain", out / "audit", track="tzdata iana-etc")
+    problems = [f"audit: {p}" for p in common_problems(meta, out / "audit")]
+    text = "\n".join(visible_lines((out / "audit" / "output.txt").read_bytes()))
+    expected = (
+        "        sudo snapper create -d 'dotdoctor pre-sysup' -t single -p",
+        "        Undo: sudo snapper rollback",
+        "DONE  Pre-update snapshot (snapper)",
+    )
+    problems += [f"missing: {line.strip()}" for line in expected if line not in text]
+    if meta["packages_before"] == meta["packages_after"]:
+        problems.append("the update did not run")
+    return problems
+
+
 RUNNERS = {
     "vm-audit": scenario_audit,
     "vm-kernel": scenario_kernel,
     "vm-snapper": scenario_snapper,
     "vm-snapper-unconfigured": scenario_snapper_unconfigured,
+    "vm-explain": scenario_explain,
 }
 
 

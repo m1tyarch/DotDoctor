@@ -92,6 +92,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Added
 
+- Answer `?` at "Update everything now?" to see the --sysup plan before it starts:
+  the snapshot, mirror, package and cleanup commands in order, the stages skipped,
+  and the undo command when a snapshot is taken. Accepting runs exactly that plan.
 - Answer `?` at a fix prompt (`[y/N/?]`) to see the exact commands the fix would
   run and one line on what they change, then decide at a plain `[y/N]`; nothing
   runs until you answer `y`. `?` at "Apply fixes for detected issues now?" lists the fixes that will be

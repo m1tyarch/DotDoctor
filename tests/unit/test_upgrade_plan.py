@@ -94,3 +94,145 @@ def test_root_plan_skips_the_aur_helper_and_says_why(run_sysup):
     plan, _, _ = run_sysup({"pacman"}, aur_helper="paru", euid=0)
     assert plan.packages.title == "System update (pacman)"
     assert plan.packages.note is not None and "paru" in plan.packages.note
+
+
+def _plan(snapshot_tool="snapper", note=None):
+    from dotdoctor.application.upgrade import PlannedStep, UpgradePlan, _commands
+
+    snapshot = (
+        PlannedStep(
+            "Pre-update snapshot (snapper)",
+            _commands(
+                (
+                    [
+                        "sudo",
+                        "snapper",
+                        "create",
+                        "-d",
+                        "dotdoctor pre-sysup",
+                        "-t",
+                        "single",
+                        "-p",
+                    ],
+                    "Pre-update snapshot (snapper)",
+                )
+            ),
+        )
+        if snapshot_tool
+        else PlannedStep("Pre-update snapshot", skip_detail="(no snapshot tool configured)")
+    )
+    return UpgradePlan(
+        snapshot=snapshot,
+        snapshot_tool=snapshot_tool,
+        mirrors=PlannedStep("Mirror refresh", skip_detail="(no supported mirror tool installed)"),
+        keyring_checked=True,
+        packages=PlannedStep(
+            "System update (pacman)",
+            _commands((["sudo", "pacman", "-Syu", "--noconfirm"], "System update (pacman)")),
+            note=note,
+        ),
+        optional=(
+            PlannedStep("Flatpak update", skip_detail="(not installed)"),
+            PlannedStep(
+                "Pacman cache cleanup",
+                _commands(
+                    (["sudo", "paccache", "-rk2"], "keep 2"),
+                    (["sudo", "paccache", "-ruk0"], "uninstalled"),
+                ),
+            ),
+        ),
+    )
+
+
+def test_question_mark_prints_the_commands_in_order_and_the_undo(monkeypatch):
+    from dotdoctor.cli.render import print_upgrade_plan
+
+    monkeypatch.setattr("dotdoctor.cli.render.os.geteuid", lambda: 1000)
+    out = io.StringIO()
+    print_upgrade_plan(Console(file=out, width=100), _plan())
+    lines = [line for line in out.getvalue().splitlines() if line.strip()]
+    assert lines == [
+        "        First checks network, disk space and Arch news; each can stop the update",
+        "        before anything changes.",
+        "        sudo snapper create -d 'dotdoctor pre-sysup' -t single -p",
+        "        If a signing-key update is pending, it is installed first.",
+        "        sudo pacman -Syu --noconfirm",
+        "        sudo paccache -rk2",
+        "        sudo paccache -ruk0",
+        "        Skipped: Mirror refresh, Flatpak update",
+        "        Undo: sudo snapper rollback",
+    ]
+
+
+def test_question_mark_shows_root_commands_without_sudo_and_no_undo(monkeypatch):
+    from dotdoctor.cli.render import print_upgrade_plan
+
+    monkeypatch.setattr("dotdoctor.cli.render.os.geteuid", lambda: 0)
+    out = io.StringIO()
+    print_upgrade_plan(Console(file=out, width=100), _plan(snapshot_tool=None, note="Root note."))
+    text = out.getvalue()
+    assert "        pacman -Syu --noconfirm\n" in text
+    assert "sudo" not in text
+    assert "Root note." in text
+    assert "Undo" not in text
+    assert "Skipped: Pre-update snapshot, Mirror refresh, Flatpak update" in text
+
+
+def test_long_prose_wraps_at_the_text_column(monkeypatch):
+    from dataclasses import replace
+
+    from dotdoctor.application.upgrade import PlannedStep
+    from dotdoctor.cli.render import print_upgrade_plan
+
+    plan = _plan()
+    skipped = tuple(PlannedStep(f"Optional stage {n}", skip_detail="(x)") for n in range(9))
+    out = io.StringIO()
+    print_upgrade_plan(Console(file=out, width=100), replace(plan, optional=skipped))
+    rows = [row for row in out.getvalue().splitlines() if row.strip()]
+    assert all(row.startswith("        ") and len(row) <= 80 for row in rows)
+
+
+def test_update_after_question_mark_runs_the_plan_it_showed(monkeypatch):
+    from typer.testing import CliRunner
+
+    from dotdoctor.cli.app import app
+    from dotdoctor.domain.config import DotDoctorConfig
+    from dotdoctor.domain.models import CheckResult, ScanReport
+
+    shown = _plan()
+    received = []
+
+    class Upgrade:
+        def __init__(self, **kwargs):
+            pass
+
+        def plan(self, context):
+            return shown
+
+        def run(self, context, console, plan=None):
+            received.append(plan)
+            return 0
+
+    replies = iter(["?", "y"])
+    monkeypatch.setattr("dotdoctor.cli.prompt.typer.prompt", lambda text, **k: next(replies))
+    monkeypatch.setattr("dotdoctor.cli.app.SystemUpgradeService", Upgrade)
+    monkeypatch.setattr("dotdoctor.cli.app.load_config", lambda *a: DotDoctorConfig())
+    monkeypatch.setattr(updates.SystemDryRunService, "build_tasks", lambda *a, **kw: [])
+    outdated = ScanReport(
+        profile="system",
+        results=[
+            CheckResult(
+                check_id="sys.packages", severity=Severity.OUTD, message="1 update available"
+            )
+        ],
+    )
+    monkeypatch.setattr(updates.SystemDryRunService, "run_with_progress", lambda *a, **k: outdated)
+    monkeypatch.setattr(
+        updates.SystemDryRunService,
+        "run",
+        lambda *a, **kw: ScanReport(profile="system", results=[]),
+    )
+    result = CliRunner().invoke(app, [])
+    assert result.exit_code == 0, result.output
+    assert received == [shown]
+    assert "sudo pacman -Syu --noconfirm" in result.output

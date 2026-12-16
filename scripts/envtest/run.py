@@ -72,8 +72,10 @@ SYSTEMD_SCENARIOS: dict[str, tuple[str, ...]] = {
     "sysup-nothing": (),
     "sysup-offline": (),
     "audit-accept": (),
+    # As audit-accept, answering ? before each choice: the update runs the plan it showed.
+    "audit-explain": (),
 }
-UPGRADES = {"sysup", "sysup-nothing", "sysup-offline", "audit-accept"}
+UPGRADES = {"sysup", "sysup-nothing", "sysup-offline", "audit-accept", "audit-explain"}
 SCENARIOS += list(SYSTEMD_SCENARIOS)
 NETWORK_CHECKS = {"sys.packages", "sys.aur", "sys.flatpak", "sys.firmware", "sys.news"}
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -170,7 +172,7 @@ def check_upgrade(scenario: str, meta: dict[str, object], output: bytes) -> list
     before, after = meta["packages_before"], meta["packages_after"]
     assert isinstance(before, dict) and isinstance(after, dict)
     problems: list[str] = []
-    if scenario in {"sysup", "audit-accept"}:
+    if scenario in {"sysup", "audit-accept", "audit-explain"}:
         stale = [p for p in before if before[p] == after.get(p)]
         if stale:
             problems.append(f"packages not upgraded: {', '.join(stale)}")
@@ -203,7 +205,9 @@ def evaluate(scenario: str, out: Path) -> tuple[dict[str, object], list[str]]:
     if scenario in UPGRADES:
         # Offline, --sysup stops at its audit (sys.network FAIL, 2) before any change.
         # audit-accept exits with the findings left after the update and fixes (0 or 1).
-        expected = {"sysup-offline": {1, 2}, "audit-accept": {0, 1}}.get(scenario, {0})
+        expected = {"sysup-offline": {1, 2}, "audit-accept": {0, 1}, "audit-explain": {0, 1}}.get(
+            scenario, {0}
+        )
     if code not in expected:
         problems.append(f"exit code {code}, expected one of {sorted(expected)}")
 
@@ -232,6 +236,10 @@ def evaluate(scenario: str, out: Path) -> tuple[dict[str, object], list[str]]:
                 json.dumps(services)
             ):
                 problems.append("failed envtest-broken.service not reported by sys.services")
+        if scenario == "audit-explain":
+            shown = "\n".join(visible_lines(output))
+            if not re.search(r"^ {8}sudo pacman -Syu --noconfirm$", shown, re.M):
+                problems.append("? before the update did not show the pacman command")
         if scenario == "sd-explain":
             shown = "\n".join(visible_lines(output))
             if "Each fix asks again" not in shown:

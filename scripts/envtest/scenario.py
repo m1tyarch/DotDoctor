@@ -30,7 +30,14 @@ from pathlib import Path
 OUT = Path(os.environ.get("ENVTEST_OUT", "/out"))
 TIMEOUT = 180.0
 UPGRADE_TIMEOUT = 900.0
-UPGRADES = {"sysup", "sysup-nothing", "sysup-offline", "sysup-prepared", "audit-accept"}
+UPGRADES = {
+    "sysup",
+    "sysup-nothing",
+    "sysup-offline",
+    "sysup-prepared",
+    "audit-accept",
+    "audit-explain",
+}
 ROLLBACK = ("tzdata", "iana-etc")  # data-only, in every image
 # Packages whose versions meta.json records; a VM run tracks the kernel instead.
 TRACKED = tuple(os.environ.get("ENVTEST_TRACK", " ".join(ROLLBACK)).split())
@@ -65,7 +72,7 @@ def roll_back(packages: tuple[str, ...]) -> None:
 
 
 def prepare(name: str) -> None:
-    if name in {"sysup", "audit-accept"}:
+    if name in {"sysup", "audit-accept", "audit-explain"}:
         roll_back(ROLLBACK)
     elif name == "sysup-nothing":  # the image may predate the repositories' latest packages
         subprocess.run(["pacman", "-Syu", "--noconfirm"], check=True, capture_output=True)
@@ -103,7 +110,7 @@ def command_for(name: str) -> tuple[list[str], dict[str, str], bool, int]:
         args = ["dotdoctor", "--json"]
     elif name.startswith("sysup"):
         args = ["dotdoctor", "--sysup"]
-    elif name == "audit-accept":
+    elif name in {"audit-accept", "audit-explain"}:
         args = ["dotdoctor"]
     home = "/root" if user == "root" else f"/home/{user}"
     base_env = {"HOME": home, "USER": user, "LOGNAME": user, "PATH": os.environ["PATH"]}
@@ -118,7 +125,7 @@ def command_for(name: str) -> tuple[list[str], dict[str, str], bool, int]:
 
 
 PROMPT = re.compile(rb"\[y/N(/\?)?\]")
-EXPLAIN = os.environ.get("ENVTEST_EXPLAIN") == "1" or sys.argv[1:2] == ["sd-explain"]
+EXPLAIN = os.environ.get("ENVTEST_EXPLAIN") == "1" or sys.argv[-1].endswith("explain")
 
 
 def answer(output: bytes, accept: bool, last: bytes) -> bytes:
