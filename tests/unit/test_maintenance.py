@@ -572,6 +572,32 @@ def test_continuous_trim_does_not_require_timer(monkeypatch, discard):
     assert m.MaintenanceChecks().trim().severity == Severity.PASS
 
 
+def test_swap_does_not_need_a_trim_timer_beside_continuous_discard(monkeypatch):
+    # CachyOS default: Btrfs with discard=async and zram swap, no fstrim.timer.
+    # lsblk lists swap as the pseudo mountpoint "[SWAP]"; fstrim never trims swap.
+    monkeypatch.setattr(
+        m,
+        "read_json",
+        lambda *args: {
+            "blockdevices": [
+                {"path": "/dev/zram0", "disc-max": 100, "mountpoints": ["[SWAP]"]},
+                {"path": "/dev/nvme0n1p2", "disc-max": 100, "mountpoints": ["/", "/home"]},
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "mounted_filesystems",
+        lambda: [
+            {"target": "/", "options": "rw,ssd,discard=async"},
+            {"target": "/home", "options": "rw,ssd,discard=async"},
+        ],
+    )
+    result = m.MaintenanceChecks().trim()
+    assert result.severity == Severity.PASS
+    assert result.message == "continuous discard enabled on applicable mounts"
+
+
 @pytest.mark.parametrize("completion", [RECENT, OLD, ""])
 def test_trim_uses_last_success_and_handles_never_run(monkeypatch, completion):
     monkeypatch.setattr(

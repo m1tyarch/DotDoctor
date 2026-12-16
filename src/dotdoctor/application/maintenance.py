@@ -514,7 +514,8 @@ class MaintenanceChecks:
             for d in devices
             if int(d.get("disc-max") or 0) > 0
             for m in (d.get("mountpoints") or [])
-            if m
+            # Only real paths: lsblk marks swap "[SWAP]", which fstrim never trims.
+            if m and m.startswith("/")
         }
         if not mounts:
             return _result(

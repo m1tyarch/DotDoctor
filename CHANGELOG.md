@@ -8,6 +8,10 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Ignore swap when deciding whether TRIM is covered. lsblk lists swap as
+  `[SWAP]`, which fstrim never trims and no mount option can cover, so with
+  Btrfs `discard=async` and zram swap (the CachyOS default) sys.trim still
+  demanded an active `fstrim.timer`.
 - List only Arch news published after the last full system upgrade. A first
   run reported every item in the feed, some a year old, as unread notices that
   needed review. Without a publication date or an upgrade record in
