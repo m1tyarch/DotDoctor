@@ -148,13 +148,8 @@ class InteractiveAutoFixer:
 
             had_issues = True
 
-            spec = _FIX_SPECS.get(result.check_id)
             fix_handler = self._resolve_fix_handler(result.check_id)
-            if fix_handler is None or (
-                spec is not None
-                and spec.maintenance_managed
-                and not self._has_maintenance_action(result)
-            ):
+            if fix_handler is None or not self.can_fix(result):
                 for line in format_status_line("SKIP", result.check_id, "(manual review required)"):
                     self._console.print(line)
                 continue
@@ -572,7 +567,9 @@ class InteractiveAutoFixer:
             return self._has_maintenance_action(result)
         if spec.actionable_key is not None:
             return bool(result.details.get(spec.actionable_key))
-        return True
+        # The check could not establish the finding, so a prompt such as "reboot is
+        # required" would claim what nobody verified. Only concrete targets are actionable.
+        return result.details.get("verified") is not False
 
     @staticmethod
     def _action_targets(result: CheckResult) -> list[str]:

@@ -8,6 +8,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Fixed
 
+- Offer fixes only for findings a check established. When a check could not
+  verify its result, `--fix` and the post-update fix prompt asked "System reboot
+  is required. Reboot the system now?" for an unknown reboot state, offered to
+  vacuum a journal that was only partially readable, and asked to reset "0 failed
+  systemd units". Such findings now show `SKIP (manual review required)` with
+  their commands; findings with concrete targets, such as failed system units
+  found beside an unavailable user manager, can still be fixed.
 - Ignore swap when deciding whether TRIM is covered. lsblk lists swap as
   `[SWAP]`, which fstrim never trims and no mount option can cover, so with
   Btrfs `discard=async` and zram swap (the CachyOS default) sys.trim still

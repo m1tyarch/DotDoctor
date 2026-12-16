@@ -615,6 +615,74 @@ def test_can_fix_and_action_targets_sys_services() -> None:
     assert fixer._action_targets(no_details) == []
 
 
+# Findings a checker could not establish, as seen in a Docker sysup run.
+UNVERIFIED = [
+    CheckResult(
+        check_id="sys.reboot",
+        severity=Severity.WARN,
+        message="installed kernels unavailable; reboot state not verified",
+        details={"verified": False},
+    ),
+    CheckResult(
+        check_id="sys.journal",
+        severity=Severity.WARN,
+        message="journal is only partially accessible",
+        details={"verified": False},
+    ),
+    CheckResult(
+        check_id="sys.cache",
+        severity=Severity.WARN,
+        message="pacman cache could not be inspected",
+        details={"verified": False},
+    ),
+    CheckResult(
+        check_id="sys.services",
+        severity=Severity.WARN,
+        message="failed units not verified (user manager unavailable)",
+        details={"verified": False},
+    ),
+]
+
+
+@pytest.mark.parametrize("result", UNVERIFIED, ids=lambda r: r.check_id)
+def test_unverified_finding_offers_no_fix(result: CheckResult) -> None:
+    # Its prompt would assert what the check could not establish ("reboot is required").
+    assert InteractiveAutoFixer(Console()).can_fix(result) is False
+
+
+def test_unverified_finding_with_concrete_targets_stays_fixable() -> None:
+    # System units failed; only the user scope was unavailable.
+    result = CheckResult(
+        check_id="sys.services",
+        severity=Severity.FAIL,
+        message="1 failed unit (broken.service)",
+        details={"failed_units": ["broken.service"], "verified": False},
+    )
+    assert InteractiveAutoFixer(Console()).can_fix(result) is True
+
+
+def test_apply_asks_only_about_fixable_findings(monkeypatch, tmp_path: Path) -> None:
+    fixable = CheckResult(
+        check_id="sys.services",
+        severity=Severity.FAIL,
+        message="1 failed unit (broken.service)",
+        details={"failed_units": ["broken.service"]},
+    )
+    prompts: list[str] = []
+
+    def confirm(prompt, default=False):
+        prompts.append(prompt)
+        return False
+
+    monkeypatch.setattr("dotdoctor.application.auto_fix.typer.confirm", confirm)
+    output = io.StringIO()
+    fixer = InteractiveAutoFixer(Console(file=output, width=120))
+    fixer.apply(ScanReport(profile="system", results=[*UNVERIFIED, fixable]), _context(tmp_path))
+    assert len(prompts) == 1
+    assert "reboot" not in prompts[0].lower()
+    assert output.getvalue().count("manual review required") == len(UNVERIFIED)
+
+
 def test_fix_sys_disk(monkeypatch, tmp_path: Path) -> None:
     context = _context(tmp_path)
     fixer = InteractiveAutoFixer(Console())
