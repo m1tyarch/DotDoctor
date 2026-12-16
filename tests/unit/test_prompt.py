@@ -28,12 +28,18 @@ def test_ask_answers_like_confirm_and_defaults_to_no(monkeypatch, value, expecte
     assert asked == ["Clean cache now? [y/N/?]"]
 
 
-def test_question_mark_explains_then_asks_again(monkeypatch):
+def test_question_mark_explains_once_then_asks_plain_yes_or_no(monkeypatch, capsys):
     explained = []
-    asked = answers(monkeypatch, "?", " ? ", "y")
+    asked = answers(monkeypatch, " ? ", "?", "y")
     assert prompt.ask("Clean cache now?", explain=lambda: explained.append(1)) is True
-    assert explained == [1, 1]
-    assert len(asked) == 3
+    # Explaining twice shows nothing new, so the second question no longer offers it.
+    assert explained == [1]
+    assert asked == [
+        "Clean cache now? [y/N/?]",
+        "Clean cache now? [y/N]",
+        "Clean cache now? [y/N]",
+    ]
+    assert "Error: invalid input" in capsys.readouterr().out
 
 
 def test_unknown_answer_is_rejected_not_taken_as_no(monkeypatch, capsys):

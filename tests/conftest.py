@@ -43,9 +43,9 @@ def isolate_legacy_system_tests(
     original_prompt = typer.prompt
 
     def answer_through_confirm(text: str, **kwargs: object) -> object:
-        suffix = " [y/N/?]"
-        if text.endswith(suffix):
-            return "y" if typer.confirm(text[: -len(suffix)], default=False) else "n"
+        for suffix in (" [y/N/?]", " [y/N]"):
+            if text.endswith(suffix):
+                return "y" if typer.confirm(text[: -len(suffix)], default=False) else "n"
         return original_prompt(text, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(typer, "prompt", answer_through_confirm)

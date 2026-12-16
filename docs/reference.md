@@ -23,7 +23,7 @@ the default command can offer an update and supported fixes; these start only
 after confirmation. Every prompt defaults to no, so Enter declines. Fix prompts
 read `[y/N/?]`: `?` lists the fixes to be offered, or, at a single fix, prints
 the exact commands it would run and one line on what they change, then asks
-again without running anything. EOF declines these prompts; redirected input can
+again as a plain `[y/N]` without running anything. EOF declines these prompts; redirected input can
 still accept actions if it supplies an affirmative answer.
 
 The current CLI has three modes and the `version` subcommand. The former `scan`,

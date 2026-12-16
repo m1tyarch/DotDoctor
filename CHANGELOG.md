@@ -93,8 +93,8 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 ### Added
 
 - Answer `?` at a fix prompt (`[y/N/?]`) to see the exact commands the fix would
-  run and one line on what they change, then decide; nothing runs until you answer
-  `y`. `?` at "Apply fixes for detected issues now?" lists the fixes that will be
+  run and one line on what they change, then decide at a plain `[y/N]`; nothing
+  runs until you answer `y`. `?` at "Apply fixes for detected issues now?" lists the fixes that will be
   offered. The commands shown and the commands run come from the same plan.
 - Filter out passed checks by default to keep diagnostic reports focused on actionable findings; dynamically hide passing items during live audits. Added `--all` (`-a`) option and `show_all` configuration to display all checks.
 - Show the complete pacman orphan-removal plan, package versions, additional
