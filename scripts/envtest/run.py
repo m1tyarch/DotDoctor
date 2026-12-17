@@ -23,10 +23,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 
+# Name: (base image, flavor.sh argument). EndeavourOS and Garuda publish no image,
+# so they are Arch plus their own repositories and default tools.
 DISTROS = {
-    "arch": "archlinux:latest",
-    "cachyos": "cachyos/cachyos:latest",
-    "manjaro": "manjarolinux/base:latest",
+    "arch": ("archlinux:latest", ""),
+    "cachyos": ("cachyos/cachyos:latest", ""),
+    "manjaro": ("manjarolinux/base:latest", ""),
+    "endeavouros": ("archlinux:latest", "endeavouros"),
+    "garuda": ("archlinux:latest", "garuda"),
 }
 SCENARIOS = [
     "user",
@@ -95,7 +99,7 @@ def cpu_limit(cpus: int | None) -> list[str]:
     return [f"--cpuset-cpus=0-{cpus - 1}", "--cpu-shares=256"] if cpus else []
 
 
-def build_image(name: str, base: str, context: Path, cpus: int | None) -> str:
+def build_image(name: str, base: str, flavor: str, context: Path, cpus: int | None) -> str:
     tag = f"dotdoctor-envtest:{name}"
     subprocess.run(
         [
@@ -108,6 +112,8 @@ def build_image(name: str, base: str, context: Path, cpus: int | None) -> str:
             tag,
             "--build-arg",
             f"BASE={base}",
+            "--build-arg",
+            f"FLAVOR={flavor}",
             str(context),
         ],
         check=True,
@@ -324,11 +330,14 @@ def main() -> int:
         wheel = build_wheel(context)
         shutil.copy(HERE / "Dockerfile", context)
         shutil.copy(HERE / "scenario.py", context)
+        shutil.copy(HERE / "flavor.sh", context)
         print(f"wheel {wheel.name}; results in {out_root}")
         failures = 0
         for distro in distros:
-            print(f"\n{distro}: building image from {DISTROS[distro]}", flush=True)
-            tag = build_image(distro, DISTROS[distro], context, args.cpus)
+            base, flavor = DISTROS[distro]
+            origin = f"{base} + {flavor} repositories" if flavor else base
+            print(f"\n{distro}: building image from {origin}", flush=True)
+            tag = build_image(distro, base, flavor, context, args.cpus)
             for scenario in scenarios:
                 out = out_root / distro / scenario
                 try:
@@ -337,6 +346,11 @@ def main() -> int:
                     row, problems = evaluate(scenario, out)
                 except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as exc:
                     row, problems = {}, [f"harness error: {exc}"]
+                    # The scenario's own traceback says why, e.g. an archive download.
+                    stderr = getattr(exc, "stderr", None) or b""
+                    if isinstance(stderr, bytes):
+                        stderr = stderr.decode("utf-8", "replace")
+                    problems += [f"  {line}" for line in stderr.strip().splitlines()[-6:]]
                 failures += bool(problems)
                 status = "FAIL" if problems else "ok  "
                 info = "  ".join(f"{k}={v}" for k, v in row.items())

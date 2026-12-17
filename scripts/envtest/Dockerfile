@@ -3,6 +3,13 @@
 ARG BASE=archlinux:latest
 FROM ${BASE}
 
+# EndeavourOS and Garuda publish no image: they are built as Arch plus their
+# repositories and default tools (flavor.sh). Empty for distributions with an image.
+ARG FLAVOR=
+COPY flavor.sh /tmp/flavor.sh
+RUN pacman-key --init >/dev/null 2>&1 && pacman-key --populate >/dev/null 2>&1 \
+    && sh /tmp/flavor.sh "$FLAVOR" && rm /tmp/flavor.sh
+
 RUN pacman -Syu --noconfirm --needed python sudo pacman-contrib fakeroot util-linux glibc-locales \
     && pacman -Scc --noconfirm
 
