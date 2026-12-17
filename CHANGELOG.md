@@ -6,6 +6,14 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Changed
+
+- Stop with one line and exit code 3 on a system without pacman: "DotDoctor
+  supports Arch Linux and Arch-based systems; pacman was not found." The audit
+  there showed `WARN sys.packages pacman not installed` and other unverified
+  rows, which read as problems with a system that has none. `dotdoctor version`
+  and `--help` still work.
+
 ## [0.2.0-beta.2] - 2026-12-16
 
 ### Changed

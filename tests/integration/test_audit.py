@@ -389,6 +389,7 @@ def test_real_sigint_exits_130_and_reaps_audit_reader(tmp_path):
         "from dotdoctor.application.system_update import SystemDryRunService,SystemCheckTask; "
         "from dotdoctor.infrastructure.maintenance import capture; "
         "from dotdoctor.main import run; import sys; "
+        "import dotdoctor.cli.app as cli; cli.pacman_installed=lambda: True; "
         "SystemDryRunService.build_tasks=lambda *a,**kw: "
         "[SystemCheckTask('slow','Slow reader',"
         f"lambda: capture([sys.executable,'-c',{reader_code!r}],60))]; "

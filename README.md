@@ -11,6 +11,7 @@ https://github.com/user-attachments/assets/95b6e91f-29d0-471b-8d28-54b76437d8cc
 ## Install
 
 Requires an Arch-based Linux distribution with `pacman`, `systemd`, and Python 3.11+.
+Without `pacman`, DotDoctor says so in one line and exits with 3.
 
 ### Arch package (recommended)
 
@@ -77,7 +78,7 @@ JSON fields: `schema_version` (`"1.0"`), `dotdoctor_version`, `profile`, `summar
 | `0` | Clean scan (`PASS`/`SKIP` only), or `--sysup` completed without errors. |
 | `1` | One or more `WARN` or `OUTD` findings, or pre-flight network/disk check failed in `--sysup`. |
 | `2` | One or more `FAIL` findings, or snapshot/preflight/package transaction failed in `--sysup`. |
-| `3` | Configuration error or `sudo` authentication failure/timeout. |
+| `3` | Configuration error, `sudo` authentication failure/timeout, or no `pacman` (not an Arch-based system). |
 
 ## Configuration
 

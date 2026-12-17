@@ -35,6 +35,11 @@ def isolate_legacy_system_tests(
 
     monkeypatch.setattr(maintenance_checks, "systemd_running", lambda: True)
     monkeypatch.setattr(facade, "systemd_running", lambda: True)
+    # Every test runs as on an Arch-based system; test_unsupported_system says otherwise.
+    import dotdoctor.cli.app as cli_app
+
+    if request.node.path.name != "test_unsupported_system.py":
+        monkeypatch.setattr(cli_app, "pacman_installed", lambda: True)
     # Tests answer questions through typer.confirm. A [y/N/?] question (cli.prompt.ask)
     # reads through typer.prompt, so route its answer to the same typer.confirm, as
     # patched by the test at the time of asking. Tests of `?` patch typer.prompt.

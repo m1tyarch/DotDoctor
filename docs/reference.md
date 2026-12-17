@@ -333,7 +333,7 @@ rejected; inspect `systemctl list-jobs` before retrying. DotDoctor never forces 
 | `0` | All checks clean (`PASS` / `SKIP`); or update completed with zero errors. |
 | `1` | One or more checks returned `WARN` or `OUTD`; or pre-flight network/disk check failed. |
 | `2` | One or more checks returned `FAIL`; or pre-update snapshot or package transaction failed; or CLI arguments invalid. |
-| `3` | Configuration file not found, YAML parsing/validation error, or `sudo` authentication timed out / failed. |
+| `3` | Configuration file not found, YAML parsing/validation error, `sudo` authentication timed out / failed, or `pacman` not found (not an Arch-based system). |
 | `130` | Interrupted with Ctrl+C. |
 
 An update accepted from the default command preserves its failure code. Use JSON

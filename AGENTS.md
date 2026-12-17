@@ -177,7 +177,7 @@ confirmed service failures, inactive expected timers and overdue verified jobs.
 Keyring file checks do not require NTP to be enabled or synchronized.
 
 Scan/fix exit codes are 0 for PASS/SKIP only, 1 with any WARN/OUTD, and 2 with FAIL.
-Handled YAML configuration errors return 3. Upgrade failures use 1/2/3 depending
-on the failing stage; Ctrl+C returns 130. JSON export is implemented for default
+Handled YAML configuration errors return 3, as does a system without `pacman`.
+Upgrade failures use 1/2/3 depending on the failing stage; Ctrl+C returns 130. JSON export is implemented for default
 and fix modes, not sysup. Follow the [reference](docs/reference.md#exit-codes)
 for the full exit table; the [README](README.md) provides installation and everyday use.

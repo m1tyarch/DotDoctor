@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -193,6 +194,14 @@ def root(
     version: bool | None = VERSION_OPTION,
 ) -> None:
     if ctx.invoked_subcommand is None:
+        if not pacman_installed():
+            # Without pacman most checks could only report themselves unverified,
+            # which reads as a page of problems with a system that has none.
+            Console(stderr=True).print(
+                "DotDoctor supports Arch Linux and Arch-based systems; pacman was not found.",
+                highlight=False,
+            )
+            raise typer.Exit(code=3)
         if sysup and fix:
             raise typer.BadParameter("Use either --sysup or --fix, not both.")
 
@@ -235,6 +244,11 @@ def root(
             include_checks=include_checks,
             config_path=config,
         )
+
+
+def pacman_installed() -> bool:
+    """Report whether this is an Arch-based system DotDoctor can check."""
+    return shutil.which("pacman") is not None
 
 
 @app.command("version")
