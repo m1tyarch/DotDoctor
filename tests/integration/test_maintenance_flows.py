@@ -274,8 +274,8 @@ def test_keyring_preparation_always_completes_full_upgrade(monkeypatch, environm
     monkeypatch.setattr(service, "_run_step", step)
     assert service._prepare_keyring(Console(file=io.StringIO())) is not fail_second
     assert commands == [
-        ["sudo", "pacman", "-Sy", "--needed", "archlinux-keyring"],
-        ["sudo", "pacman", "-Su"],
+        ["sudo", "pacman", "-Sy", "--needed", "--noconfirm", "archlinux-keyring"],
+        ["sudo", "pacman", "-Su", "--noconfirm"],
     ]
 
 
@@ -336,8 +336,8 @@ def test_signature_failure_retries_after_keyring_without_disabling_trust(
     monkeypatch.setattr(s.subprocess, "run", run)
     assert upgrade().run(context, Console(file=io.StringIO())) == 0
     assert attempts == 2
-    key = commands.index(["sudo", "pacman", "-Sy", "--needed", "archlinux-keyring"])
-    assert commands[key + 1] == ["sudo", "pacman", "-Su"]
+    key = commands.index(["sudo", "pacman", "-Sy", "--needed", "--noconfirm", "archlinux-keyring"])
+    assert commands[key + 1] == ["sudo", "pacman", "-Su", "--noconfirm"]
     assert all(
         "--nodeps" not in cmd and "rm" not in cmd and "--overwrite" not in cmd for cmd in commands
     )
@@ -721,3 +721,33 @@ def test_rebuild_uses_helper_specific_flags(monkeypatch, environment, context, h
         finding("sys.rebuild", rebuild_packages=["custom"]), context, Console(file=io.StringIO())
     )
     assert commands == [[helper, "-S", *flags, "--", "custom"]]
+
+
+def test_keyring_steps_stream_without_asking_pacman_questions(monkeypatch, environment):
+    # Without --noconfirm, _run_step hands pacman the terminal and pacman asks its
+    # own "Proceed with installation? [Y/n]" in the middle of an accepted update.
+    monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(
+        s, "capture", lambda *a: SimpleNamespace(returncode=0, stdout="archlinux-keyring 1 -> 2\n")
+    )
+    streamed = []
+    service = upgrade()
+    monkeypatch.setattr(
+        service,
+        "_run_streaming_step",
+        lambda command, *a, **kw: (
+            streamed.append(command) or SimpleNamespace(returncode=0, stdout="", stderr="")
+        ),
+    )
+    monkeypatch.setenv("TERM", "xterm")
+    for flag in ("NO_COLOR", "NO_ANIMATION", "DOTDOCTOR_NO_ANIMATION"):
+        monkeypatch.delenv(flag, raising=False)
+    # Streaming is chosen only when subprocess.run is the original; make the fake
+    # from `environment` count as original, so no real command can ever run here.
+    monkeypatch.setattr(s, "_ORIGINAL_SUBPROCESS_RUN", s.subprocess.run)
+    assert service._prepare_keyring(Console(file=io.StringIO(), force_terminal=True)) is True
+    assert streamed == [
+        ["sudo", "pacman", "-Sy", "--needed", "--noconfirm", "archlinux-keyring"],
+        ["sudo", "pacman", "-Su", "--noconfirm"],
+    ]
+    assert environment == []  # nothing went to the terminal-handing path

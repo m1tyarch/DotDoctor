@@ -897,7 +897,9 @@ class SystemUpgradeService:
             if any(not PACKAGE_RE.fullmatch(p) for p in keyrings):
                 return False
             err, _, updated = self._run_step(
-                ["sudo", "pacman", "-Sy", "--needed", *keyrings],
+                # The update was already accepted: stream like the package step
+                # instead of handing pacman the terminal for its own question.
+                ["sudo", "pacman", "-Sy", "--needed", "--noconfirm", *keyrings],
                 console,
                 "Package signing key update",
             )
@@ -906,7 +908,9 @@ class SystemUpgradeService:
             self._keyring_steps += 1
             self._keyring_updated |= updated
             err, _, updated = self._run_step(
-                ["sudo", "pacman", "-Su"], console, "Complete system upgrade after key update"
+                ["sudo", "pacman", "-Su", "--noconfirm"],
+                console,
+                "Complete system upgrade after key update",
             )
             if not err:
                 self._keyring_steps += 1

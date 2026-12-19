@@ -1904,3 +1904,74 @@ def test_parse_fwupdmgr_json_and_fallback(monkeypatch, tmp_path: Path) -> None:
     assert "sys.services" in resolve_category_checks(["services"])
     with pytest.raises(ValueError, match="unknown check category"):
         resolve_category_checks(["unknown-cat"])
+
+
+# Real `LC_ALL=C pacman` output from a Manjaro container with archlinux-keyring
+# 20260909-1 installed and 20261204-1 available.
+KEYRING_SY = (
+    ":: Synchronizing package databases...\n"
+    " core downloading...\n"
+    " extra downloading...\n"
+    "resolving dependencies...\n"
+    "looking for conflicting packages...\n"
+    "Packages (1) archlinux-keyring-20261204-1\n"
+    "Total Download Size:   1.21 MiB\n"
+    "Total Installed Size:  1.73 MiB\n"
+    "Net Upgrade Size:      0.00 MiB\n"
+    ":: Proceed with installation? [Y/n] \n"
+    ":: Retrieving packages...\n"
+    " archlinux-keyring-20261204-1-any downloading...\n"
+    "checking keyring...\n"
+    "checking package integrity...\n"
+    "loading package files...\n"
+    "checking for file conflicts...\n"
+    ":: Processing package changes...\n"
+    "upgrading archlinux-keyring...\n"
+    "==> Appending keys from archlinux.gpg...\n"
+    "==> Updating trust database...\n"
+    "gpg: next trustdb check due at 2027-02-02\n"
+    ":: Running post-transaction hooks...\n"
+    "(1/4) Reloading system manager configuration...\n"
+    "  Skipped: Current root is not booted.\n"
+    "(2/4) Enqueuing marked services...\n"
+    "  Skipped: Current root is not booted.\n"
+    "(3/4) Arming ConditionNeedsUpdate...\n"
+    "(4/4) Cleaning up package cache...\n"
+)
+KEYRING_SU = (
+    ":: Starting full system upgrade...\nresolving dependencies...\n"
+    "looking for conflicting packages...\nPackages (41) audit-4.2.2-1  curl-8.24.0-1\n"
+    "Total Download Size:    68.08 MiB\nTotal Installed Size:  485.38 MiB\n"
+)
+KEYRING_CURRENT = (
+    ":: Synchronizing package databases...\n"
+    " core downloading...\n"
+    " extra downloading...\n"
+    " there is nothing to do\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "stdout", "stderr", "expected"),
+    [
+        (
+            ["sudo", "pacman", "-Sy", "--needed", "--noconfirm", "archlinux-keyring"],
+            KEYRING_SY,
+            "",
+            True,
+        ),
+        (["sudo", "pacman", "-Su", "--noconfirm"], KEYRING_SU, "", True),
+        (
+            ["sudo", "pacman", "-Sy", "--needed", "--noconfirm", "archlinux-keyring"],
+            KEYRING_CURRENT,
+            "warning: archlinux-keyring-20261204-1 is up to date -- skipping\n",
+            False,
+        ),
+    ],
+)
+def test_keyring_steps_report_whether_they_changed_packages(command, stdout, stderr, expected):
+    from dotdoctor.application.system_update import _detect_step_updates
+
+    # With --noconfirm these steps stream; the summary relies on this answer and
+    # said "Nothing to update" after a keyring update upgraded 41 packages.
+    assert _detect_step_updates(command, stdout, stderr) is expected

@@ -45,8 +45,10 @@ def _detect_step_updates(command: list[str], stdout: str, stderr: str) -> bool:
     cmd_str = " ".join(command).lower()
     combined = f"{stdout}\n{stderr}".lower()
 
-    if any(helper in cmd_str for helper in ("yay", "paru", "pacman")) and any(
-        arg in cmd_str for arg in ("-syu", "-u")
+    # -Syu, and the keyring steps' -Sy --needed and -Su: any sync transaction.
+    transaction = any(re.fullmatch(r"-S[yu]*|-u", arg) for arg in command)
+    if any(helper in cmd_str for helper in ("yay", "paru", "pacman")) and (
+        transaction or "-syu" in cmd_str
     ):
         if "there is nothing to do" in combined or "nothing to do" in combined:
             return False

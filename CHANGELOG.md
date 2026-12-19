@@ -25,6 +25,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   progress bar that is not updated for about 15 s, and DotDoctor updated it only
   between steps, so it vanished during a package update that took two minutes.
   The audit and `--sysup` now resend the current progress every 5 s.
+- Install a pending signing-key update without pacman asking again. After "Update
+  everything now?", the keyring step and the upgrade that completes it ran
+  without `--noconfirm`, so pacman stopped twice mid-update with its own
+  "Proceed with installation? [Y/n]". They now stream like the package step, and
+  the summary counts what they upgrade instead of saying "Nothing to update".
 
 ## [0.2.0-beta.2] - 2026-12-16
 
