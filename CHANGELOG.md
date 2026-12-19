@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [0.2.0-beta.3] - 2026-12-19
+
 ### Changed
 
 - Stop with one line and exit code 3 on a system without pacman: "DotDoctor
