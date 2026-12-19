@@ -769,3 +769,40 @@ def test_render_terminal_report_check_timings_only_in_verbose() -> None:
     for line in out_narrow.getvalue().splitlines():
         assert len(line) <= 42
     assert "(1.4s)" in out_narrow.getvalue()
+
+
+def test_clean_scan_metrics_wrap_between_values_never_inside_one() -> None:
+    # A narrow terminal split "journal 802.6" from its "MiB".
+    output = io.StringIO()
+    console = Console(file=output, width=58, color_system=None)
+    report = ScanReport(
+        profile="system",
+        results=[
+            CheckResult(
+                check_id="sys.disk",
+                severity=Severity.PASS,
+                message="/ 345.9 GiB free",
+                details={"root_free_bytes": int(345.9 * 1024**3)},
+            ),
+            CheckResult(
+                check_id="sys.cache",
+                severity=Severity.PASS,
+                message="4.2 GiB in pacman cache",
+                details={"total_bytes": int(4.2 * 1024**3)},
+            ),
+            CheckResult(
+                check_id="sys.journal",
+                severity=Severity.PASS,
+                message="802.6 MiB in journal logs",
+                details={"disk_usage": "802.6 MiB"},
+            ),
+        ],
+    )
+    render_terminal_report(
+        report, console, print_header=False, show_all=False, duration_seconds=1.5
+    )
+    assert output.getvalue().splitlines() == [
+        "  PASS  All 3 checks passed in 1.5s",
+        "        / 345.9 GiB free · cache 4.2 GiB",
+        "        journal 802.6 MiB",
+    ]

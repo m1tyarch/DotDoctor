@@ -36,6 +36,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   retrieved". The feed is now reused for 30 minutes, a copy from the last day
   stands in when a fetch fails, and a refusal says "Arch news server is
   rate-limiting requests".
+- Wrap the clean-audit summary between values, never inside one. In a narrow
+  terminal, "journal 802.6 MiB" split into "journal 802.6" and "MiB" on the next
+  line.
 
 ## [0.2.0-beta.2] - 2026-12-16
 

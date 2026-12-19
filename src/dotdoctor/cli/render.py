@@ -66,6 +66,31 @@ def _format_duration(duration_seconds: float | None) -> str | None:
     return f"{dur:.1f}s" if dur < 10.0 else f"{dur:.0f}s"
 
 
+def _pack_items(items: Sequence[str], width: int, sep: str = " · ") -> list[str]:
+    """Join items into lines of at most width, breaking only between items.
+
+    Word wrapping split a value from its unit ("journal 802.6" / "MiB"). An item
+    too long for a line of its own still wraps by words.
+    """
+    lines: list[str] = []
+    current = ""
+    for item in items:
+        candidate = f"{current}{sep}{item}" if current else item
+        if len(candidate) <= width:
+            current = candidate
+            continue
+        if current:
+            lines.append(current)
+        if len(item) <= width:
+            current = item
+        else:
+            *full, current = _wrap_text(item, width)
+            lines.extend(full)
+    if current:
+        lines.append(current)
+    return lines
+
+
 def _extract_clean_metrics(report: ScanReport) -> list[str]:
     metrics: list[str] = []
 
@@ -360,7 +385,7 @@ def render_terminal_report(
         metrics = _extract_clean_metrics(report)
         if metrics:
             avail = max(15, console_width - PREFIX_LEN)
-            for seg in _wrap_text(" · ".join(metrics), avail):
+            for seg in _pack_items(metrics, avail):
                 metric_line = Text(" " * PREFIX_LEN)
                 metric_line.append(seg, style=STYLE_MUTED)
                 console.print(metric_line)
