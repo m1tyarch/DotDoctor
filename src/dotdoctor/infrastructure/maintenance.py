@@ -8,7 +8,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
+from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -24,6 +27,17 @@ NEWS_URL = "https://archlinux.org/feeds/news/"
 # example a TLS handshake that never completes) only ends in "could not be
 # retrieved", so give up early instead of holding the whole audit for it.
 NEWS_TIMEOUT_SECONDS = 3
+# archlinux.org answers repeated feed requests with 429, and news appears a few
+# times a month: reuse a fetched feed for half an hour, and when a fetch fails,
+# fall back to one from the last day.
+NEWS_FRESH_SECONDS = 30 * 60
+NEWS_FALLBACK_SECONDS = 24 * 3600
+NEWS_RATE_LIMITED_EXIT = 3
+
+
+class NewsRateLimited(ValueError):
+    """archlinux.org refused the feed with 429 Too Many Requests."""
+
 
 # Stable systemd MESSAGE_IDs: completion, failure, skipped job and new start.
 # Query all outcomes so an older success cannot hide a later unsuccessful run.
@@ -198,6 +212,8 @@ def _rss_date(value: str) -> str | None:
 def fetch_news() -> list[dict[str, str]]:
     if current_session() is not None:
         result = capture([sys.executable, "-m", "dotdoctor.infrastructure.news_worker"], 15)
+        if result.returncode == NEWS_RATE_LIMITED_EXIT:
+            raise NewsRateLimited("Arch news server is rate-limiting requests")
         if result.returncode:
             raise ValueError("Arch news could not be fetched")
         data = json.loads(result.stdout)
@@ -207,10 +223,15 @@ def fetch_news() -> list[dict[str, str]]:
     if not NEWS_URL.startswith("https://"):
         raise ValueError("Invalid news URL scheme")
     request = urllib.request.Request(NEWS_URL, headers={"User-Agent": f"DotDoctor/{__version__}"})
-    with urllib.request.urlopen(  # nosec: B310
-        request, timeout=NEWS_TIMEOUT_SECONDS
-    ) as response:
-        payload = response.read(1024 * 1024 + 1)
+    try:
+        with urllib.request.urlopen(  # nosec: B310
+            request, timeout=NEWS_TIMEOUT_SECONDS
+        ) as response:
+            payload = response.read(1024 * 1024 + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            raise NewsRateLimited("Arch news server is rate-limiting requests") from None
+        raise
     if len(payload) > 1024 * 1024:
         raise ValueError("news feed exceeds size limit")
     root = ElementTree.fromstring(payload)  # nosec: B314
@@ -241,6 +262,33 @@ def _resolve_user_home() -> Path:
         except (KeyError, OSError):
             pass
     return Path.home()
+
+
+def cached_news(
+    fetch: Callable[[], list[dict[str, str]]],
+) -> tuple[list[dict[str, str]], float | None]:
+    """Return the feed's items and, when they come from the saved copy, its fetch time.
+
+    A copy younger than NEWS_FRESH_SECONDS is used without a request. When a fetch
+    fails, a copy younger than NEWS_FALLBACK_SECONDS stands in; otherwise the
+    failure propagates. The copy lives in the maintenance state file, which already
+    resolves the invoking user's home and ownership under sudo.
+    """
+    state = MaintenanceState()
+    saved = state.read_news_feed()
+    now = time.time()
+    age = None if saved is None else now - saved[0]
+    if saved is not None and age is not None and 0 <= age < NEWS_FRESH_SECONDS:
+        return saved[1], saved[0]
+    try:
+        items = fetch()
+    except (ValueError, OSError):
+        if saved is not None and age is not None and 0 <= age < NEWS_FALLBACK_SECONDS:
+            return saved[1], saved[0]
+        raise
+    with suppress(OSError):
+        state.record_news_feed(items, now)
+    return items, None
 
 
 class MaintenanceState:
@@ -286,6 +334,33 @@ class MaintenanceState:
     def acknowledge_news(self, urls: list[str]) -> None:
         data = self._read_for_update()
         data["news"] = list(dict.fromkeys([*data.get("news", []), *urls]))[-200:]
+        self._write_atomic(data)
+
+    def read_news_feed(self) -> tuple[float, list[dict[str, str]]] | None:
+        try:
+            feed = self.read().get("news_feed")
+        except (ValueError, OSError):
+            return None
+        if not isinstance(feed, dict):
+            return None
+        fetched, items = feed.get("fetched_at"), feed.get("items")
+        if isinstance(fetched, bool) or not isinstance(fetched, (int, float)):
+            return None
+        if not isinstance(items, list) or not items:
+            return None
+        if not all(
+            isinstance(item, dict)
+            and all(isinstance(k, str) and isinstance(v, str) for k, v in item.items())
+            and "title" in item
+            and str(item.get("url", "")).startswith("https://archlinux.org/news/")
+            for item in items
+        ):
+            return None
+        return float(fetched), items
+
+    def record_news_feed(self, items: list[dict[str, str]], fetched_at: float) -> None:
+        data = self._read_for_update()
+        data["news_feed"] = {"fetched_at": fetched_at, "items": items}
         self._write_atomic(data)
 
     def read_last_sysup(self) -> float | None:

@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from xml.etree.ElementTree import ParseError  # nosec: B405
 
@@ -21,8 +21,10 @@ from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, Severity
 from dotdoctor.infrastructure.maintenance import (
     MaintenanceState,
+    NewsRateLimited,
     ServiceJobFailed,
     SystemdUnavailable,
+    cached_news,
     capture,
     fetch_news,
     last_full_upgrade_time,
@@ -295,11 +297,14 @@ class MaintenanceChecks:
         # Notices published before the last -Syu were for that upgrade, already done.
         since = last_full_upgrade_time()
         try:
-            items = [
-                item
-                for item in fetch_news()
-                if item["url"] not in seen and _published_after(item, since)
-            ]
+            feed, fetched_at = cached_news(fetch_news)
+        except NewsRateLimited:
+            return _result(
+                "sys.news",
+                Severity.SKIP,
+                "Arch news server is rate-limiting requests",
+                verified=False,
+            )
         except (ValueError, OSError):
             return _result(
                 "sys.news",
@@ -307,6 +312,11 @@ class MaintenanceChecks:
                 "Arch news could not be retrieved",
                 verified=False,
             )
+        items = [item for item in feed if item["url"] not in seen and _published_after(item, since)]
+        # A saved copy says when it was fetched, in JSON and -v.
+        cached: dict[str, str] = {}
+        if fetched_at is not None:
+            cached["feed_fetched_at"] = datetime.fromtimestamp(fetched_at, UTC).isoformat()
         if items:
             return _result(
                 "sys.news",
@@ -316,10 +326,13 @@ class MaintenanceChecks:
                 notices=items,
                 items=[f"{item['title']} {item['url']}" for item in items],
                 requires_review=True,
+                **cached,
             )
         if since is not None:
-            return _result("sys.news", Severity.PASS, "no Arch notices since the last full upgrade")
-        return _result("sys.news", Severity.PASS, "current Arch notices acknowledged")
+            return _result(
+                "sys.news", Severity.PASS, "no Arch notices since the last full upgrade", **cached
+            )
+        return _result("sys.news", Severity.PASS, "current Arch notices acknowledged", **cached)
 
     def backup(self) -> CheckResult:
         cid = "sys.backup"

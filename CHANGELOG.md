@@ -30,6 +30,12 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   without `--noconfirm`, so pacman stopped twice mid-update with its own
   "Proceed with installation? [Y/n]". They now stream like the package step, and
   the summary counts what they upgrade instead of saying "Nothing to update".
+- Stop losing Arch news to archlinux.org's rate limit. The audit fetched the feed
+  on every run, and the server answers repeated requests with 429 Too Many
+  Requests: after a few audits in a row, sys.news said "Arch news could not be
+  retrieved". The feed is now reused for 30 minutes, a copy from the last day
+  stands in when a fetch fails, and a refusal says "Arch news server is
+  rate-limiting requests".
 
 ## [0.2.0-beta.2] - 2026-12-16
 

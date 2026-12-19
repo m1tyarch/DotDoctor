@@ -143,7 +143,11 @@ an invented PASS. SKIP is counted separately, with details in `-v` and JSON.
 `sys.news` lists unread Arch news published after the last full system upgrade
 (the last `starting full system upgrade` in `/var/log/pacman.log` followed by a
 completed transaction); notices from before it belonged to that upgrade. A declined
-`pacman -Syu`, or one with nothing to do, logs no transaction and does not count. Without a publication date or an upgrade
+`pacman -Syu`, or one with nothing to do, logs no transaction and does not count.
+archlinux.org refuses repeated feed requests (429 Too Many Requests), so a fetched
+feed is reused for 30 minutes, and when a fetch fails, a copy from the last day
+stands in; JSON and `-v` show it as `feed_fetched_at`. Without one, a refusal
+reads "Arch news server is rate-limiting requests". Without a publication date or an upgrade
 record, every unread notice is listed.
 Disabling a maintenance check also removes it from pre/postflight checks; this is
 an explicit coverage override. Separate upgrade guards for connectivity and

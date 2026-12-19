@@ -802,6 +802,7 @@ def test_trim_unavailable_systemd_reader_does_not_offer_repair(monkeypatch, trim
 def test_news_acknowledgement_persists_only_reviewed_links(monkeypatch, tmp_path):
     items = [{"title": "Manual intervention", "url": "https://archlinux.org/news/test/"}]
     monkeypatch.setattr(m, "fetch_news", lambda: items)
+    monkeypatch.setattr(readers, "NEWS_FRESH_SECONDS", 0)  # each check fetches the feed
     checks = m.MaintenanceChecks()
     assert checks.news().details["requires_review"]
     m.MaintenanceState().acknowledge_news([items[0]["url"]])
@@ -840,7 +841,8 @@ def test_news_published_before_the_last_full_upgrade_passes(monkeypatch):
     result = m.MaintenanceChecks().news()
     assert result.severity == Severity.PASS
     assert result.message == "no Arch notices since the last full upgrade"
-    assert not m.MaintenanceState().path.exists()
+    # The audit saves a copy of the feed but marks nothing as read.
+    assert m.MaintenanceState().read().get("news", []) == []
 
 
 @pytest.mark.parametrize(
@@ -1797,3 +1799,97 @@ def test_btrfs_never_scrubbed_names_a_runnable_command(monkeypatch):
     assert result.details["items"] == ["/: no completed scrub recorded"]
     assert result.details["scrub_targets"] == ["/"]
     assert result.remediation == "sudo btrfs scrub start /"
+
+
+# archlinux.org answers 429 Too Many Requests to repeated feed requests: six audits
+# in a row got the feed three times, then "Arch news could not be retrieved".
+FEED = [{"title": "Notice", "url": "https://archlinux.org/news/notice/"}]
+
+
+def _fetcher(*results):
+    calls = []
+
+    def fetch():
+        calls.append(1)
+        result = results[min(len(calls), len(results)) - 1]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    return fetch, calls
+
+
+def _clock(monkeypatch, start=1_000_000.0):
+    now = [start]
+    monkeypatch.setattr(readers.time, "time", lambda: now[0])
+    return now
+
+
+def test_news_feed_is_reused_for_half_an_hour(monkeypatch):
+    now = _clock(monkeypatch)
+    fetch, calls = _fetcher(FEED)
+    assert readers.cached_news(fetch) == (FEED, None)
+    now[0] += 29 * 60
+    assert readers.cached_news(fetch) == (FEED, 1_000_000.0)
+    assert len(calls) == 1
+    now[0] += 2 * 60
+    assert readers.cached_news(fetch) == (FEED, None)
+    assert len(calls) == 2
+
+
+def test_a_failed_fetch_falls_back_to_a_copy_from_the_last_day(monkeypatch):
+    now = _clock(monkeypatch)
+    fetch, _ = _fetcher(FEED, readers.NewsRateLimited("rate limited"))
+    readers.cached_news(fetch)
+    now[0] += 23 * 3600
+    assert readers.cached_news(fetch) == (FEED, 1_000_000.0)
+    now[0] += 2 * 3600
+    with pytest.raises(readers.NewsRateLimited):
+        readers.cached_news(fetch)  # older than a day: too old to stand in
+
+
+def test_without_a_copy_a_failed_fetch_still_fails(monkeypatch):
+    _clock(monkeypatch)
+    fetch, _ = _fetcher(OSError("network unreachable"))
+    with pytest.raises(OSError):
+        readers.cached_news(fetch)
+
+
+def test_a_429_from_the_feed_is_reported_as_rate_limiting(monkeypatch):
+    import urllib.error
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(readers.NEWS_URL, 429, "Too Many Requests", {}, None)
+
+    monkeypatch.setattr(readers.urllib.request, "urlopen", refuse)
+    with pytest.raises(readers.NewsRateLimited):
+        readers.fetch_news()
+
+
+def test_the_news_worker_passes_rate_limiting_to_the_audit(monkeypatch):
+    monkeypatch.setattr(readers, "current_session", lambda: object())
+    monkeypatch.setattr(
+        readers, "capture", lambda *a, **k: SimpleNamespace(returncode=3, stdout="[]")
+    )
+    with pytest.raises(readers.NewsRateLimited):
+        readers.fetch_news()
+
+
+def test_rate_limited_news_says_so(monkeypatch):
+    def refuse():
+        raise readers.NewsRateLimited("rate limited")
+
+    monkeypatch.setattr(m, "fetch_news", refuse)
+    result = m.MaintenanceChecks().news()
+    assert result.severity == Severity.SKIP
+    assert result.message == "Arch news server is rate-limiting requests"
+    assert result.details["verified"] is False
+
+
+def test_news_from_the_saved_copy_says_when_it_was_fetched(monkeypatch):
+    now = _clock(monkeypatch)
+    monkeypatch.setattr(m, "fetch_news", lambda: FEED)
+    m.MaintenanceChecks().news()
+    now[0] += 60
+    result = m.MaintenanceChecks().news()
+    assert result.details["feed_fetched_at"] == datetime.fromtimestamp(1_000_000.0, UTC).isoformat()
