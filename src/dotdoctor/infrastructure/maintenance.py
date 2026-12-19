@@ -42,8 +42,10 @@ class ServiceJobFailed(ValueError):
     """The latest relevant manager event records a failed service job."""
 
 
-def capture(command: list[str], timeout: int = 15) -> subprocess.CompletedProcess[str]:
-    return capture_command(command, timeout, env={**os.environ, "LC_ALL": "C"})
+def capture(
+    command: list[str], timeout: int = 15, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return capture_command(command, timeout, env={**os.environ, "LC_ALL": "C", **(extra_env or {})})
 
 
 def read_json(command: list[str], timeout: int = 15) -> Any:

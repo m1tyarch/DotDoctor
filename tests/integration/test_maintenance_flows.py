@@ -279,6 +279,43 @@ def test_keyring_preparation_always_completes_full_upgrade(monkeypatch, environm
     ]
 
 
+def test_keyring_check_shows_progress_and_reuses_the_audit_database(monkeypatch, environment):
+    # The check used its own database and synced it with nothing on screen: about
+    # 10 s on a slow mirror between "Mirror refresh" and the package step.
+    monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
+    seen = []
+
+    def capture(command, timeout, extra_env=None):
+        seen.append((command, extra_env))
+        return SimpleNamespace(returncode=2, stdout="")
+
+    monkeypatch.setattr(s, "capture", capture)
+    out = io.StringIO()
+    assert upgrade()._prepare_keyring(Console(file=out, width=100)) is True
+    assert "Checking for signing-key updates" in out.getvalue()
+    database = os.path.join(os.environ["XDG_RUNTIME_DIR"], "dotdoctor", "checkup-db")
+    assert seen == [(["checkupdates"], {"CHECKUPDATES_DB": database})]
+
+
+def test_keyring_check_proceeds_when_another_audit_holds_the_database(monkeypatch, environment):
+    from dotdoctor.application import upgrade as upgrade_module
+    from dotdoctor.infrastructure.checkupdates_db import CheckupdatesBusy
+
+    monkeypatch.setattr(s.shutil, "which", lambda name: f"/bin/{name}")
+
+    def busy(deadline):
+        raise CheckupdatesBusy()
+
+    monkeypatch.setattr(upgrade_module, "checkupdates_database", busy)
+    steps = []
+    service = upgrade()
+    monkeypatch.setattr(service, "_run_step", lambda *a: steps.append(a) or (False, False, False))
+    # Unverified, so the upgrade goes on; a signature failure there still retries
+    # after a keyring update.
+    assert service._prepare_keyring(Console(file=io.StringIO())) is True
+    assert steps == []
+
+
 def test_signature_failure_retries_after_keyring_without_disabling_trust(
     monkeypatch, environment, context
 ):

@@ -14,6 +14,14 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   rows, which read as problems with a system that has none. `dotdoctor version`
   and `--help` still work.
 
+### Fixed
+
+- Show "Checking for signing-key updates" while `--sysup` looks for a pending
+  keyring update, and look in the database the audit just synced. The check
+  synced a database of its own with nothing on screen, downloading every
+  repository database again: about 10 s of silence after "Mirror refresh" on a
+  slow mirror.
+
 ## [0.2.0-beta.2] - 2026-12-16
 
 ### Changed

@@ -53,6 +53,7 @@ from dotdoctor.cli.theme import (
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, Severity
+from dotdoctor.infrastructure.checkupdates_db import CheckupdatesBusy, checkupdates_database
 from dotdoctor.infrastructure.maintenance import MaintenanceState, capture
 
 _ORIGINAL_SUBPROCESS_RUN = subprocess.run
@@ -852,6 +853,25 @@ class SystemUpgradeService:
         )
         return False
 
+    def _pending_updates(self, console: Console) -> Any:
+        """Run checkupdates in the database the audit just synced, with a spinner.
+
+        Its own database meant downloading every repository database again, with
+        nothing on screen: about 10 s on a slow mirror. None when another audit holds
+        the database for the whole budget; the upgrade then goes on unverified.
+        """
+        cap_fn = getattr(su, "capture", capture)
+        deadline = time.monotonic() + 60
+        with self._preflight_progress(console, "Checking for signing-key updates"):
+            try:
+                with checkupdates_database(deadline) as database:
+                    remaining = max(1, int(deadline - time.monotonic()))
+                    if database is None:
+                        return cap_fn(["checkupdates"], remaining)
+                    return cap_fn(["checkupdates"], remaining, {"CHECKUPDATES_DB": str(database)})
+            except CheckupdatesBusy:
+                return None
+
     def _prepare_keyring(self, console: Console, force: bool = False) -> bool:
         self._keyring_steps = 0
         self._keyring_updated = False
@@ -864,9 +884,8 @@ class SystemUpgradeService:
         try:
             keyrings = self.config.maintenance.keyring_packages
             if not force:
-                cap_fn = getattr(su, "capture", capture)
-                result = cap_fn(["checkupdates"], 60)
-                if result.returncode not in {0, 2}:
+                result = self._pending_updates(console)
+                if result is None or result.returncode not in {0, 2}:
                     return True  # The full upgrade will report repository failures.
                 available = {line.split()[0] for line in result.stdout.splitlines() if line.split()}
                 keyrings = [p for p in keyrings if p in available]
