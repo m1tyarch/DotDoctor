@@ -45,6 +45,7 @@ from dotdoctor.cli.theme import (
     emit_osc_progress,
     format_header,
     format_relative_age,
+    keep_osc_progress,
 )
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, ScanReport, Severity
@@ -368,7 +369,7 @@ def _run_tasks_with_progress(
         try:
             emit_osc_progress(console, 0, state=1)
             with Live(
-                _build_steps_table(),
+                keep_osc_progress(_build_steps_table()),
                 console=console,
                 transient=True,
                 refresh_per_second=12.5,
@@ -384,7 +385,7 @@ def _run_tasks_with_progress(
                             int(completed_count * 100 / total_tasks),
                             state=1,
                         )
-                    live.update(_build_steps_table(), refresh=True)
+                    live.update(keep_osc_progress(_build_steps_table()), refresh=True)
 
                 return service.run_with_progress(
                     context,

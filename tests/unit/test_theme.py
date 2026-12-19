@@ -222,3 +222,56 @@ def test_emit_osc_progress_respects_tty_and_suppression(monkeypatch) -> None:
     assert supports_osc_progress(no_color_console) is False
     emit_osc_progress(no_color_console, 50, state=1)
     assert no_color_buf.getvalue() == ""
+
+
+def _tty(monkeypatch) -> tuple[Console, io.StringIO]:
+    for flag in ("NO_COLOR", "NO_ANIMATION", "DOTDOCTOR_NO_ANIMATION"):
+        monkeypatch.delenv(flag, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    out = io.StringIO()
+    return Console(file=out, force_terminal=True, width=60), out
+
+
+def test_live_output_resends_terminal_progress_before_ghostty_drops_it(monkeypatch) -> None:
+    # Ghostty clears OSC 9;4 progress not updated for about 15 s, and one --sysup
+    # step ran over two minutes, so the bar vanished mid-update.
+    from rich.text import Text
+
+    from dotdoctor.cli import theme
+
+    clock = [100.0]
+    monkeypatch.setattr(theme.time, "monotonic", lambda: clock[0])
+    console, out = _tty(monkeypatch)
+    emit_osc_progress(console, 50, state=1)
+    shown = theme.keep_osc_progress(Text("step"))
+    seq = "\x1b]9;4;1;50\x07"
+
+    console.print(shown)
+    assert out.getvalue().count(seq) == 1  # only the original emit
+    clock[0] += 5.0
+    console.print(shown)
+    assert out.getvalue().count(seq) == 2
+    console.print(shown)
+    assert out.getvalue().count(seq) == 2  # not again until another 5 s pass
+
+    emit_osc_progress(console, None, state=0)
+    clock[0] += 60.0
+    console.print(shown)
+    assert out.getvalue().count(seq) == 2  # a cleared bar stays cleared
+
+
+def test_resent_progress_adds_no_line_to_live_output(monkeypatch) -> None:
+    from rich.text import Text
+
+    from dotdoctor.cli import theme
+
+    clock = [100.0]
+    monkeypatch.setattr(theme.time, "monotonic", lambda: clock[0])
+    console, _ = _tty(monkeypatch)
+    emit_osc_progress(console, 30, state=1)
+    clock[0] += 5.0
+    # Live moves the cursor up by the rendered height; an extra line would erase
+    # the row above the live area on every redraw.
+    lines = console.render_lines(theme.keep_osc_progress(Text("one\ntwo")), pad=False)
+    assert len(lines) == 2
+    assert "".join(s.text for s in lines[1]) == "two"

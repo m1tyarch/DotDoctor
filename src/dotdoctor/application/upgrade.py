@@ -49,6 +49,7 @@ from dotdoctor.cli.theme import (
     emit_osc_progress,
     format_status_line,
     format_sysup_summary,
+    keep_osc_progress,
 )
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
@@ -734,7 +735,9 @@ class SystemUpgradeService:
         grid.add_column()
         grid.add_column()
         grid.add_row(INDENT, spinner_cls("dots"), GAP, text_cls(label, style="dim"))
-        with live_cls(grid, console=console, transient=True, refresh_per_second=10):
+        with live_cls(
+            keep_osc_progress(grid), console=console, transient=True, refresh_per_second=10
+        ):
             yield
 
     def _maintenance_preflight(
@@ -1045,7 +1048,10 @@ class SystemUpgradeService:
         deadline = time.monotonic() + timeout
         try:
             with live_cls(
-                _build_grid(), console=console, transient=True, refresh_per_second=10
+                keep_osc_progress(_build_grid()),
+                console=console,
+                transient=True,
+                refresh_per_second=10,
             ) as live:
                 while proc.poll() is None:
                     if time.monotonic() > deadline:
@@ -1056,7 +1062,7 @@ class SystemUpgradeService:
                             proc.kill()
                         raise subprocess.TimeoutExpired(command, timeout)
                     sub = current_subline[0]
-                    live.update(_build_grid(sub))
+                    live.update(keep_osc_progress(_build_grid(sub)))
                     getattr(time_mod, "sleep", time.sleep)(0.08)
         except KeyboardInterrupt:
             proc.terminate()

@@ -21,6 +21,10 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   synced a database of its own with nothing on screen, downloading every
   repository database again: about 10 s of silence after "Mirror refresh" on a
   slow mirror.
+- Keep the terminal's progress bar during long steps. Ghostty clears an OSC 9;4
+  progress bar that is not updated for about 15 s, and DotDoctor updated it only
+  between steps, so it vanished during a package update that took two minutes.
+  The audit and `--sysup` now resend the current progress every 5 s.
 
 ## [0.2.0-beta.2] - 2026-12-16
 

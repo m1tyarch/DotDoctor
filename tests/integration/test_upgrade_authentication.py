@@ -146,6 +146,7 @@ def test_preflight_progress_never_overwrites_sudo_or_news_prompts(monkeypatch, e
 
     class Live:
         def __init__(self, grid, **kwargs):
+            grid = getattr(grid, "renderables", [grid])[-1]  # keep_osc_progress
             assert kwargs["transient"] is True
             assert kwargs["refresh_per_second"] == 10
             assert grid.columns[1].width == 4
@@ -206,6 +207,7 @@ def test_post_update_checks_show_progress_until_summary(monkeypatch, environment
 
     class Live:
         def __init__(self, grid, **kwargs):
+            grid = getattr(grid, "renderables", [grid])[-1]  # keep_osc_progress
             assert kwargs["transient"] is True
             self.label = grid.columns[3]._cells[0].plain
 

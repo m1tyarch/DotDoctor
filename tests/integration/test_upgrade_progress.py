@@ -33,6 +33,7 @@ def test_upgrade_spinner_advances_even_without_new_command_output(monkeypatch, o
 
     class Live:
         def __init__(self, grid, **kwargs):
+            grid = getattr(grid, "renderables", [grid])[-1]  # keep_osc_progress
             assert kwargs["transient"] is True
             capture_frame(grid)
 
@@ -43,6 +44,7 @@ def test_upgrade_spinner_advances_even_without_new_command_output(monkeypatch, o
             pass
 
         def update(self, grid):
+            grid = getattr(grid, "renderables", [grid])[-1]  # keep_osc_progress
             capture_frame(grid)
 
     monkeypatch.setattr(s, "Live", Live)

@@ -7,8 +7,10 @@ import os
 import textwrap
 import time
 from contextlib import suppress
+from typing import Any
 
-from rich.console import Console
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.segment import ControlType, Segment
 from rich.text import Text
 
 # Status Labels (4 uppercase letters)
@@ -199,3 +201,35 @@ def emit_osc_progress(console: Console, percent: int | None, state: int = 1) -> 
     with suppress(OSError, ValueError, AttributeError):
         stream.write(seq)
         stream.flush()
+    _osc_state["seq"] = None if state == 0 else seq
+    _osc_state["sent"] = time.monotonic()
+
+
+# Ghostty clears progress that is not updated for about 15 s; resend well before.
+_OSC_RESEND_SECONDS = 5.0
+_osc_state: dict[str, Any] = {"seq": None, "sent": 0.0}
+
+
+class _OscKeepAlive:
+    """Resend the current progress as part of a live redraw, once it is due.
+
+    Riding inside Rich's own output keeps the sequence whole and needs no thread:
+    Live redraws several times a second even while the main thread waits.
+    """
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        seq = _osc_state["seq"]
+        if not seq or not supports_osc_progress(console):
+            return
+        now = time.monotonic()
+        if now - _osc_state["sent"] < _OSC_RESEND_SECONDS:
+            return
+        _osc_state["sent"] = now
+        # A control segment has no width and starts no line, so the live area
+        # keeps its height and Live's cursor movement stays correct.
+        yield Segment(seq, control=[(ControlType.BELL,)])
+
+
+def keep_osc_progress(renderable: RenderableType) -> RenderableType:
+    """Wrap a live display so the terminal's progress bar outlasts long steps."""
+    return Group(_OscKeepAlive(), renderable)
