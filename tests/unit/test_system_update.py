@@ -1975,3 +1975,62 @@ def test_keyring_steps_report_whether_they_changed_packages(command, stdout, std
     # With --noconfirm these steps stream; the summary relies on this answer and
     # said "Nothing to update" after a keyring update upgraded 41 packages.
     assert _detect_step_updates(command, stdout, stderr) is expected
+
+
+@pytest.mark.parametrize("audit", [True, False])
+def test_yay_partial_integrity_failure(monkeypatch, tmp_path, audit):
+    log = tmp_path / "pacman.log"
+    monkeypatch.setattr("dotdoctor.infrastructure.maintenance.PACMAN_LOG", log)
+    service = SystemUpgradeService()
+    packages = ["fmt", "filelock", "pygments", "wpa_supplicant", "claude-desktop", "code"]
+    if audit:
+        service.expected_packages = {*packages, "psst-bin"}
+
+    def transaction(names, complete=True):
+        with log.open("a") as stream:
+            stream.write("[time] [ALPM] transaction started\n")
+            for name in names:
+                stream.write(f"[time] [ALPM] upgraded {name} (1 -> 2)\n")
+            if complete:
+                stream.write("[time] [ALPM] transaction completed\n")
+
+    transaction(["previous"])
+
+    def fake_run(command, **kwargs):
+        transaction(packages[:4])
+        transaction(packages[4:])
+        transaction(["psst-bin"], complete=False)
+        return SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr=(
+                "==> ERROR: One or more files did not pass the validity check!\n"
+                " -> error making: psst-bin-exit status 1\n" + "other output\n" * 20
+            ),
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    output = io.StringIO()
+    console = Console(file=output, width=80, no_color=True)
+    from dotdoctor.application.upgrade import PlannedStep, _UpgradeLedger
+
+    step = PlannedStep("Update", commands=((("yay", "-Syu"), "Update"),))
+    code = service._run_package_upgrade_stage(console, 80, _UpgradeLedger(), None, step)
+    assert code == 2
+    assert "1 incomplete" in output.getvalue()
+    rendered = output.getvalue()
+    assert "WARN  Update" in rendered
+    assert ("6 of 7 packages updated" if audit else "6 packages updated") in rendered
+    assert "Failed: psst-bin (source integrity check failed)" in rendered
+    assert "fix: yay -S -- psst-bin" in rendered
+
+
+def test_yay_integrity_requires_adjacent_valid_package():
+    from dotdoctor.application.parsers import yay_integrity_failures
+
+    error = "==> ERROR: One or more files did not pass the validity check!\n"
+    assert yay_integrity_failures(error + " -> error making: bad;cmd-exit status 1") == []
+    assert yay_integrity_failures(error + "other build\n -> error making: pkg-exit status 1") == []
+    assert yay_integrity_failures(error + " -> error making: foo-bar - exit status 1") == [
+        "foo-bar"
+    ]

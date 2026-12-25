@@ -732,6 +732,14 @@ def _system_dry_run_impl(
             console.print()
             console.print(format_header("system update", detail=_header_detail()))
             console.print()
+            upgrade_service.expected_packages = {
+                entry.split()[0]
+                for result in report.results
+                if result.check_id in {"sys.packages", "sys.aur"}
+                and result.severity == Severity.OUTD
+                for entry in (result.details or {}).get("packages", [])
+                if isinstance(entry, str) and entry.strip()
+            }
             # What `?` showed is what runs; without `?` the update plans for itself.
             upgrade_code = (
                 upgrade_service.run(context, console, plan=shown_plans[-1])

@@ -402,3 +402,46 @@ class MaintenanceState:
                         os.chown(path.parent, uid, gid)
                 except (OSError, ValueError):
                     pass
+
+
+def pacman_log_position() -> os.stat_result | None:
+    try:
+        return PACMAN_LOG.stat()
+    except OSError:
+        return None
+
+
+def completed_upgrades_since(position: os.stat_result | None) -> set[str]:
+    """Count only committed upgrades appended to the same pacman log."""
+    if position is None:
+        return set()
+    try:
+        with PACMAN_LOG.open("rb") as stream:
+            current = os.fstat(stream.fileno())
+            if not os.path.samestat(position, current) or current.st_size < position.st_size:
+                return set()
+            stream.seek(position.st_size)
+            data = stream.read(_PACMAN_LOG_TAIL + 1)
+    except OSError:
+        return set()
+    if len(data) > _PACMAN_LOG_TAIL:
+        return set()
+
+    upgraded: set[str] = set()
+    pending: set[str] | None = None
+    for line in data.decode(errors="replace").splitlines():
+        match = re.match(r"^\[[^\]]+\] \[ALPM\] (.*)$", line)
+        if not match:
+            continue
+        event = match[1]
+        if event == "transaction started":
+            pending = set()
+        elif pending is not None:
+            if event == "transaction completed":
+                upgraded.update(pending)
+                pending = None
+            elif event.startswith("transaction "):
+                pending = None
+            elif event.startswith("upgraded ") and len(parts := event.split()) >= 3:
+                pending.add(parts[1])
+    return upgraded

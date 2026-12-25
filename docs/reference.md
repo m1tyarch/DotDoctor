@@ -395,6 +395,7 @@ transactions and interactive fixes use their existing execution paths.
 
 - Pre-update system snapshot creation when Snapper or Timeshift is available.
 - Strict subprocess exit code handling (`pacman`, `yay`/`paru`, `flatpak`, `fwupdmgr`).
+- On a failed AUR upgrade, DotDoctor counts distinct upgrades in completed pacman transactions logged during the step. It shows a total when the audit package list matches the confirmed upgrades and identified failures. A partial yay update with a recognized source integrity error shows WARN and stops with exit code 2. Retry a clean build for the affected package only. If validation still fails, check the AUR package and upstream source before retrying.
 - Distinguishes AUR out-of-date flagged packages from installable updates.
 - Mirror fallback is attempted when package sync fails with mirror/network symptoms.
 - Connectivity and unrecovered mirror failures return `1`; other failed or blocked

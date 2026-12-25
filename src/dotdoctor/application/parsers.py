@@ -184,6 +184,19 @@ def _parse_fwupdmgr_updates(output: str) -> int:
     return updates
 
 
+def yay_integrity_failures(output: str) -> list[str]:
+    """Associate makepkg validation errors only with the following yay failure."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    matches = re.findall(
+        r"ERROR: One or more files did not pass the validity check![ \t]*\r?\n"
+        r"[ \t]*(?:->\s*)?error making:\s*([a-zA-Z0-9@_+][a-zA-Z0-9@_.+\-]*)"
+        r"\s*-\s*exit status \d+\s*$",
+        plain,
+        re.MULTILINE,
+    )
+    return list(dict.fromkeys(matches))
+
+
 __all__ = [
     "_AUR_FLAGGED_RE",
     "_NETWORK_FAILURE_PATTERNS",
@@ -192,4 +205,5 @@ __all__ = [
     "_parse_fwupdmgr_json",
     "_parse_fwupdmgr_updates",
     "parse_package_update_line",
+    "yay_integrity_failures",
 ]

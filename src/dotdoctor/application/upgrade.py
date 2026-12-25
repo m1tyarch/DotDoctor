@@ -37,6 +37,7 @@ from dotdoctor.application.maintenance import (
 from dotdoctor.application.parsers import (
     _detect_step_updates,
     _is_mirror_failure,
+    yay_integrity_failures,
 )
 from dotdoctor.application.reboot import detect_reboot_status
 from dotdoctor.cli.theme import (
@@ -45,6 +46,7 @@ from dotdoctor.cli.theme import (
     STATUS_DONE,
     STATUS_FAIL,
     STATUS_SKIP,
+    STATUS_WARN,
     STATUS_WIDTH,
     emit_osc_progress,
     format_status_line,
@@ -55,7 +57,12 @@ from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, Severity
 from dotdoctor.infrastructure.checkupdates_db import CheckupdatesBusy, checkupdates_database
-from dotdoctor.infrastructure.maintenance import MaintenanceState, capture
+from dotdoctor.infrastructure.maintenance import (
+    MaintenanceState,
+    capture,
+    completed_upgrades_since,
+    pacman_log_position,
+)
 
 _ORIGINAL_SUBPROCESS_RUN = subprocess.run
 logger = logging.getLogger(__name__)
@@ -169,6 +176,7 @@ class SystemUpgradeService:
         self._reboot_fn = reboot_fn
         self._interactive = interactive
         self._confirm_fn = confirm_fn
+        self.expected_packages: set[str] = set()
         self.reinstall_packages: list[str] = []
         self._last_step_output = ""
         self._keyring_steps = 0
@@ -607,7 +615,8 @@ class SystemUpgradeService:
 
         if aur_error:
             ledger.had_error = True
-            ledger.fail_count += 1
+            if not aur_updated:
+                ledger.fail_count += 1
             if created_snap:
                 command = (
                     "sudo snapper rollback or select snapshot in bootloader"
@@ -617,7 +626,10 @@ class SystemUpgradeService:
                 console.print(f"  [dim]Rollback available: {command}[/dim]")
             console.print(
                 format_sysup_summary(
-                    done=ledger.done_count, failed=ledger.fail_count, skipped=ledger.skip_count
+                    done=ledger.done_count,
+                    failed=ledger.fail_count,
+                    skipped=ledger.skip_count,
+                    partial=aur_updated,
                 )
             )
             return 2
@@ -1103,6 +1115,8 @@ class SystemUpgradeService:
         )
         sub_run = getattr(su, "subprocess", subprocess).run
         orig_run = getattr(su, "_ORIGINAL_SUBPROCESS_RUN", _ORIGINAL_SUBPROCESS_RUN)
+        helper_update = command[:2] in (["yay", "-Syu"], ["paru", "-Syu"])
+        position = pacman_log_position() if helper_update else None
         completed: Any
         try:
             if needs_input:
@@ -1142,13 +1156,39 @@ class SystemUpgradeService:
         is_net_failure = is_mirror_fn(combined_output)
 
         if completed.returncode != 0:
+            upgraded = completed_upgrades_since(position)
+            failures = (
+                yay_integrity_failures(combined_output) if command[:2] == ["yay", "-Syu"] else []
+            )
+            partial = bool(
+                upgraded
+                and failures
+                and upgraded.isdisjoint(failures)
+                and not is_net_failure
+                and combined_output.count("error making:") == len(failures)
+            )
             for line_text in format_status_line(
-                STATUS_FAIL,
+                STATUS_WARN if partial else STATUS_FAIL,
                 title,
                 detail=f"(exit={completed.returncode})",
                 width=console_width,
             ):
                 console.print(line_text)
+            if upgraded:
+                expected = self.expected_packages
+                if (
+                    expected
+                    and expected == upgraded.union(failures)
+                    and upgraded.isdisjoint(failures)
+                ):
+                    console.print(f"        {len(upgraded)} of {len(expected)} packages updated")
+                else:
+                    noun = "package" if len(upgraded) == 1 else "packages"
+                    console.print(f"        {len(upgraded)} {noun} updated")
+            for package in failures:
+                console.print(f"        Failed: {package} (source integrity check failed)")
+                console.print(f"        fix: yay -S -- {package}")
+                console.print("        Choose a clean build for this package only.")
             error_text = stderr_output if stderr_output else stdout_output
             if error_text:
                 error_lines = [line.rstrip() for line in error_text.splitlines() if line.strip()]
@@ -1163,7 +1203,7 @@ class SystemUpgradeService:
                     for i, w in enumerate(wrapped_err):
                         p = prefix if i == 0 else "          "
                         console.print(f"[dim]{p}{escape(w)}[/dim]")
-            return True, is_net_failure, False
+            return True, is_net_failure, partial
 
         detect_step_fn = getattr(su, "_detect_step_updates", _detect_step_updates)
         had_updates = needs_input or detect_step_fn(command, stdout_output, stderr_output)

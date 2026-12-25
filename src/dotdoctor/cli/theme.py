@@ -128,7 +128,9 @@ def format_status_line(
     return lines
 
 
-def format_sysup_summary(done: int, failed: int = 0, skipped: int = 0) -> Text:
+def format_sysup_summary(
+    done: int, failed: int = 0, skipped: int = 0, *, partial: bool = False
+) -> Text:
     """Format sysup summary in scan format with non-zero counters only.
 
     Successful counters are uncolored, and failed count is styled bold red.
@@ -136,6 +138,8 @@ def format_sysup_summary(done: int, failed: int = 0, skipped: int = 0) -> Text:
     parts: list[tuple[str, str | None]] = []
     if done > 0:
         parts.append((f"{done} done", None))
+    if partial:
+        parts.append(("1 incomplete", STYLE_WARN))
     if failed > 0:
         parts.append((f"{failed} failed", STYLE_FAIL))
     if skipped > 0:
