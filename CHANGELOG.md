@@ -6,7 +6,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Fixed
+
+- The default Arch keyring timer now accounts for the next scheduled run, with a bounded grace period for randomized scheduling.
+
 ### Added
+
+- Interactive fixes can start static timers, retry failed or overdue maintenance jobs, record reviewed Arch notices and rebuild eligible AUR packages.
 
 - Failed AUR upgrades show confirmed package updates. For yay source integrity errors, DotDoctor identifies the affected package and suggests a clean build.
 

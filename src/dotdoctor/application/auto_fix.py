@@ -17,13 +17,14 @@ from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
 
+from dotdoctor.application.check_common import detect_aur_helper, rebuild_command
 from dotdoctor.application.maintenance import PACKAGE_RE, MaintenanceChecks
 from dotdoctor.cli.prompt import ask
 from dotdoctor.cli.theme import GAP, INDENT, STATUS_WIDTH, format_status_line
 from dotdoctor.domain.config import DotDoctorConfig
 from dotdoctor.domain.context import ScanContext
 from dotdoctor.domain.models import CheckResult, ScanReport, Severity
-from dotdoctor.infrastructure.maintenance import user_manager_command
+from dotdoctor.infrastructure.maintenance import MaintenanceState, user_manager_command
 
 
 @dataclass
@@ -117,14 +118,31 @@ _FIX_SPECS: dict[str, _FixSpec] = {
         maintenance_managed=True,
         effect="Reads and verifies all data; the filesystem stays usable meanwhile.",
     ),
+    "sys.rebuild": _FixSpec(
+        "_fix_rebuild",
+        "Rebuilding foreign packages",
+        static_prompt="Review and rebuild the listed AUR packages?",
+        maintenance_managed=True,
+        targets_key="rebuild_packages",
+        effect="Opens the AUR helper for review, then checks library compatibility again.",
+    ),
+    "sys.news": _FixSpec(
+        "_fix_news",
+        "Recording reviewed Arch notices",
+        static_prompt="Have you read these notices and completed any required steps?",
+        actionable_key="notices",
+        maintenance_managed=True,
+        targets_key="notices",
+        effect="Saves the displayed notices as reviewed on this machine.",
+    ),
     "sys.timers": _FixSpec(
         "_fix_maintenance",
         "Remediating sys.timers",
-        static_prompt="Enable the listed expected maintenance timers?",
+        static_prompt="Apply the listed maintenance timer actions?",
         actionable_key="timers",
         targets_key="timers",
         maintenance_managed=True,
-        effect="Turns the timers on, so their maintenance jobs run on schedule.",
+        effect="Starts inactive timers or runs failed and overdue jobs once, then checks again.",
     ),
     "sys.backup": _FixSpec(
         "_fix_maintenance",
@@ -231,6 +249,10 @@ class InteractiveAutoFixer:
                     verified = self._verify(result, context)
                 results[index] = verified
                 if verified.severity == Severity.SKIP:
+                    if result.check_id in {"sys.news", "sys.rebuild"}:
+                        for line in format_status_line("SKIP", result.check_id, verified.message):
+                            self._console.print(line)
+                        continue
                     changed_any = True
                     for line in format_status_line(
                         "DONE", result.check_id, "(action completed; execution history unverified)"
@@ -335,6 +357,21 @@ class InteractiveAutoFixer:
             return f"{count} failed systemd {noun} detected. Reset failed services now?"
 
         return f"Issue found in {result.check_id}. Try automated remediation if available?"
+
+    def _fix_rebuild(self, context: ScanContext, result: CheckResult) -> FixOutcome:
+        commands = self._planned_commands(result)
+        for command, label in commands:
+            completed = subprocess.run(command, check=False)
+            if completed.returncode:
+                return FixOutcome(False, f"{label} failed (exit={completed.returncode}).")
+        return FixOutcome(bool(commands), "Rebuild commands completed.")
+
+    def _fix_news(self, context: ScanContext, result: CheckResult) -> FixOutcome:
+        try:
+            MaintenanceState().acknowledge_news([item["url"] for item in result.details["notices"]])
+        except ValueError as exc:
+            return FixOutcome(False, f"Could not save reviewed notices: {exc}")
+        return FixOutcome(True, "Recorded reviewed Arch notices.")
 
     def _fix_sys_orphans(self, context: ScanContext, result: CheckResult) -> FixOutcome:
         if shutil.which("pacman") is None:
@@ -521,6 +558,8 @@ class InteractiveAutoFixer:
         return outcome
 
     def _has_maintenance_action(self, result: CheckResult) -> bool:
+        if result.check_id in {"sys.timers", "sys.rebuild"}:
+            return bool(self._planned_commands(result))
         if result.check_id == "sys.backup":
             return self.config.maintenance.backup is not None
         spec = _FIX_SPECS.get(result.check_id)
@@ -552,15 +591,14 @@ class InteractiveAutoFixer:
         # required" would claim what nobody verified. Only concrete targets are actionable.
         return result.details.get("verified") is not False
 
-    @staticmethod
-    def _action_targets(result: CheckResult) -> list[str]:
+    def _action_targets(self, result: CheckResult) -> list[str]:
         spec = _FIX_SPECS.get(result.check_id)
         if spec is None or spec.targets_key is None:
             return []
-        if result.check_id == "sys.timers":
-            return [
-                f"{timer['unit']} ({timer['scope']})" for timer in result.details.get("timers", [])
-            ]
+        if result.check_id == "sys.news":
+            return [f"{item['title']} {item['url']}" for item in result.details["notices"]]
+        if result.check_id in {"sys.timers", "sys.rebuild"}:
+            return [shlex.join(command) for command, _ in self._planned_commands(result)]
         return list(result.details.get(spec.targets_key, []))
 
     def _fix_maintenance(self, context: ScanContext, result: CheckResult) -> FixOutcome:
@@ -581,7 +619,12 @@ class InteractiveAutoFixer:
                     True, "Selected packages reinstalled during a full system upgrade."
                 )
         timeout = None if result.check_id in {"sys.btrfs", "sys.backup"} else 300.0
-        return self._run_maintenance_commands(self._planned_commands(result), timeout=timeout)
+        commands = self._planned_commands(result)
+        if result.check_id == "sys.timers" and any(
+            cmd[-1].endswith(".service") for cmd, _ in commands
+        ):
+            timeout = 1800.0
+        return self._run_maintenance_commands(commands, timeout=timeout)
 
     @staticmethod
     def _failed_units(result: CheckResult) -> tuple[list[str], list[str]]:
@@ -608,7 +651,17 @@ class InteractiveAutoFixer:
         cid = result.check_id
         details = result.details
         commands: list[tuple[list[str], str]] = []
-        if cid == "sys.cache":
+        if cid == "sys.rebuild":
+            helper = detect_aur_helper()
+            if helper and os.geteuid() != 0:
+                commands = [
+                    (rebuild_command(helper, package), f"Rebuild {package}")
+                    for package in details.get("rebuild_packages", [])
+                    if isinstance(package, str)
+                    and PACKAGE_RE.fullmatch(package)
+                    and not package.endswith("-bin")
+                ]
+        elif cid == "sys.cache":
             if shutil.which("paccache") is not None:
                 uninstalled = (
                     ["sudo", "paccache", "-ruk0"],
@@ -677,18 +730,25 @@ class InteractiveAutoFixer:
                     if isinstance(target, str) and target.startswith("/")
                 ]
             elif cid == "sys.timers":
-                expected = {(timer.unit, timer.scope) for timer in self.config.maintenance.timers}
-                expected.add(("systemd-tmpfiles-clean.timer", "system"))
-                if shutil.which("pacman"):
-                    expected.add(("archlinux-keyring-wkd-sync.timer", "system"))
+                expected = MaintenanceChecks(self.config).expected_timers()
                 for timer in details.get("timers", []):
-                    if (timer["unit"], timer["scope"]) in expected:
-                        prefix = (
-                            ["systemctl", "--user"]
-                            if timer["scope"] == "user"
-                            else ["sudo", "systemctl"]
+                    unit, scope = timer["unit"], timer["scope"]
+                    if (unit, scope) not in expected:
+                        continue
+                    action = timer.get("action", "enable")
+                    if action == "run":
+                        raw.append(
+                            MaintenanceChecks.service_command(
+                                unit.removesuffix(".timer") + ".service", scope
+                            )
                         )
-                        raw.append([*prefix, "enable", "--now", timer["unit"]])
+                    elif action == "start":
+                        raw.append(MaintenanceChecks.service_command(unit, scope))
+                    elif action == "enable":
+                        prefix = (
+                            ["systemctl", "--user"] if scope == "user" else ["sudo", "systemctl"]
+                        )
+                        raw.append([*prefix, "enable", "--now", unit])
             else:
                 backup = self.config.maintenance.backup
                 if backup:
@@ -791,7 +851,10 @@ class InteractiveAutoFixer:
         if check_id == "sys.btrfs":
             return f"Scrubbing Btrfs filesystem {command[-1]}"
         if check_id == "sys.timers":
-            return f"Enabling maintenance timer {command[-1]}"
+            if command[-1].endswith(".service"):
+                return f"Running maintenance job {command[-1]}"
+            verb = "Starting" if "start" in command else "Enabling"
+            return f"{verb} maintenance timer {command[-1]}"
         return f"Starting backup service {command[-1]}"
 
     @contextmanager

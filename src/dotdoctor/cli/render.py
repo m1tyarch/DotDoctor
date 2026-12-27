@@ -477,7 +477,19 @@ def render_terminal_report(
             result.severity not in {Severity.PASS, Severity.SKIP}
             or (result.severity == Severity.SKIP and verbose)
         ):
-            label = "check" if result.severity == Severity.SKIP else "fix"
+            label = (
+                "check"
+                if (
+                    result.severity == Severity.SKIP
+                    or result.check_id in {"sys.smart", "sys.mounts", "sys.rebuild"}
+                    or (result.check_id == "sys.timers" and not result.details.get("timers"))
+                    or (result.check_id == "sys.btrfs" and not result.details.get("scrub_targets"))
+                    or result.details.get("verified") is False
+                )
+                else "fix"
+            )
+            if result.check_id == "sys.news":
+                label = "review"
             fix_text = f"{label}: {result.remediation}"
             fix_lines = _wrap_text(fix_text, msg_width)
             for fix_line in fix_lines:

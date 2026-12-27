@@ -99,6 +99,11 @@ Automated fixes include cleaning pacman package cache (`paccache`), removing unu
 Flatpak runtimes, safely vacuuming journal logs, reviewing `.pacnew` files (`pacdiff`),
 removing orphan packages, enabling maintenance timers, resetting failed systemd units (`reset-failed`),
 initiating overdue Btrfs scrubs, and requesting system reboot when required.
+You can also review Arch notices and confirm that you completed the required steps
+without starting a system upgrade. This saves only the displayed URLs. The news
+check may access archlinux.org during `--fix`. With `checkrebuild` and an AUR helper,
+you can review and rebuild flagged foreign packages as a regular user. Prebuilt
+`-bin` packages are excluded. DotDoctor rechecks compatibility afterward.
 
 ## Configuration
 
@@ -252,7 +257,10 @@ Additional expected timers can be configured with `unit`, `scope`, and `max_age_
 The built-in `systemd-tmpfiles-clean.timer` has a seven-day freshness limit;
 `archlinux-keyring-wkd-sync.timer` has a fifteen-day limit (weekly schedule plus
 up to one week of randomized delay) and is expected when
-pacman is available and archlinux-keyring is configured. Their triggered services
+pacman is available and archlinux-keyring is configured. For the default keyring
+timer only, a verified success older than fifteen days is accepted while the active
+timer has a run scheduled within seven days and no later than day 22 after that
+success. A custom limit always takes precedence. Their triggered services
 are checked too. Other timers are checked only when listed in the configuration.
 Configured timers override built-in entries with the same `(unit, scope)`,
 including their freshness limit, and are checked once. Entries with the same
@@ -292,8 +300,11 @@ service, running a configured backup, scrubbing an overdue Btrfs filesystem, or
 reinstalling selected official packages through a full upgrade. These new actions
 default to **no** and are rechecked before receiving PASS. Failed services require
 manual diagnosis; resetting the failure marker is not treated as a repair.
-Timer auto-fixes currently enable inactive expected timers; they do not rerun a
-failed or unverified triggered service. Findings distinguish a failed job, a
+DotDoctor starts inactive static or enabled timers and enables disabled timers.
+For an active timer with a failed or overdue job, it offers a one-time start of
+the matching service when it is the only trigger and is inactive or failed.
+It shows the commands before confirmation and rechecks the timers afterward.
+Findings distinguish a failed job, a
 condition-based skip, an assertion failure, and missing completion records.
 An unverified or condition-skipped job uses SKIP; it is not counted as a successful
 run and does not offer an automatic fix. Enabling a timer can complete as DONE

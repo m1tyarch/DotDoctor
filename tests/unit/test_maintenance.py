@@ -197,7 +197,9 @@ def test_active_timer_with_failed_service_is_not_healthy(monkeypatch):
     result = m.MaintenanceChecks().timers()
     assert result.severity == Severity.WARN
     assert "last job failed (Result=exit-code, exit=1)" in result.details["items"][0]
-    assert result.details["timers"] == []
+    assert result.details["timers"] == [
+        {"unit": "systemd-tmpfiles-clean.timer", "scope": "system", "action": "run"}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -830,7 +832,7 @@ def test_news_lists_only_notices_published_after_the_last_full_upgrade(monkeypat
     monkeypatch.setattr(m, "last_full_upgrade_time", lambda: LAST_UPGRADE)
     result = m.MaintenanceChecks().news()
     assert result.severity == Severity.WARN
-    assert result.message == "1 unread Arch upgrade notices"
+    assert result.message == "1 unread Arch upgrade notice"
     assert result.details["notices"] == [NEW_NOTICE]
 
 
@@ -1701,7 +1703,7 @@ def test_missing_expected_timer_stays_a_finding_beside_unreadable_one(monkeypatc
     monkeypatch.setattr(m, "properties", props)
     result = m.MaintenanceChecks().timers()
     assert result.severity == Severity.WARN
-    assert result.message == "1 scheduled maintenance findings"
+    assert result.message == "1 scheduled maintenance finding"
     assert result.details["items"] == [
         "systemd-tmpfiles-clean.timer: systemd-tmpfiles-clean.timer is not loaded"
     ]
@@ -1893,3 +1895,75 @@ def test_news_from_the_saved_copy_says_when_it_was_fetched(monkeypatch):
     now[0] += 60
     result = m.MaintenanceChecks().news()
     assert result.details["feed_fetched_at"] == datetime.fromtimestamp(1_000_000.0, UTC).isoformat()
+
+
+@pytest.mark.parametrize("journal", [False, True])
+@pytest.mark.parametrize(
+    "age,next_days,custom,expected",
+    [
+        (15.7, 3.1, False, Severity.PASS),
+        (15.7, 3.1, True, Severity.WARN),
+        (15.7, -1, False, Severity.WARN),
+        (21, 3, False, Severity.WARN),
+        (23, 1, False, Severity.WARN),
+    ],
+)
+def test_keyring_timer_scheduled_grace(monkeypatch, journal, age, next_days, custom, expected):
+    from dotdoctor.application.auto_fix import InteractiveAutoFixer
+
+    unit = "archlinux-keyring-wkd-sync.timer"
+    cfg = DotDoctorConfig()
+    if custom:
+        cfg.maintenance.timers = [TimerConfig(unit=unit, max_age_days=15)]
+
+    def props(name, scope="system", timer=False):
+        if timer:
+            return {
+                "ActiveState": "active",
+                "Triggers": name.replace(".timer", ".service"),
+                "NextElapseUSecRealtime": f"@{NOW + next_days * 86400}",
+            }
+        if name.startswith("archlinux-"):
+            return {
+                **healthy_service(),
+                "ExecMainExitTimestamp": "" if journal else f"@{NOW - age * 86400}",
+            }
+        return healthy_service()
+
+    monkeypatch.setattr(m.shutil, "which", lambda name: "/bin/pacman")
+    monkeypatch.setattr(m, "properties", props)
+    monkeypatch.setattr(m, "service_completion_timestamp", lambda *args: NOW - age * 86400)
+    result = m.MaintenanceChecks(cfg).timers()
+    assert result.severity == expected
+    fixer = InteractiveAutoFixer(Console(), cfg)
+    assert fixer.can_fix(result) == (expected == Severity.WARN)
+    if expected == Severity.WARN:
+        assert result.remediation == "dotdoctor --fix"
+        assert fixer._planned_commands(result)[0][0] == [
+            "sudo",
+            "systemctl",
+            "start",
+            "archlinux-keyring-wkd-sync.service",
+        ]
+
+
+def test_static_timer_is_started_without_enable(monkeypatch):
+    from dotdoctor.application.auto_fix import InteractiveAutoFixer
+
+    def props(unit, scope="system", timer=False):
+        if timer:
+            return {
+                "ActiveState": "inactive",
+                "UnitFileState": "static",
+                "Triggers": "systemd-tmpfiles-clean.service",
+            }
+        return healthy_service()
+
+    monkeypatch.setattr(m, "properties", props)
+    result = m.MaintenanceChecks().timers()
+    assert InteractiveAutoFixer(Console())._planned_commands(result)[0][0] == [
+        "sudo",
+        "systemctl",
+        "start",
+        "systemd-tmpfiles-clean.timer",
+    ]

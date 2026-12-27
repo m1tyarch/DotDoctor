@@ -26,6 +26,7 @@ from rich.table import Table
 from rich.text import Text
 
 import dotdoctor.application.system_update as su
+from dotdoctor.application.check_common import rebuild_command
 from dotdoctor.application.checks import detect_aur_helper, detect_pacnew_files, is_online
 from dotdoctor.application.disk import detect_disk_space_status
 from dotdoctor.application.maintenance import (
@@ -940,11 +941,8 @@ class SystemUpgradeService:
             if not PACKAGE_RE.fullmatch(package) or package.endswith("-bin"):
                 continue
             if self._confirm(f"Review and rebuild {package} to check library compatibility?"):
-                # Paru only consumes an optional value when joined with '=';
-                # a separate 'yes' would be interpreted as a package target.
-                rebuild_flags = ["--rebuild=yes"] if helper == "paru" else ["--rebuild"]
                 error, _, _ = self._run_step(
-                    [helper, "-S", *rebuild_flags, "--", package], console, f"Rebuild {package}"
+                    rebuild_command(helper, package), console, f"Rebuild {package}"
                 )
                 if not error:
                     maint_cls = getattr(su, "MaintenanceChecks", MaintenanceChecks)

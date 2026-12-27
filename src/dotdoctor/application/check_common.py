@@ -102,6 +102,12 @@ def detect_aur_helper(which_fn: Callable[[str], str | None] | None = None) -> st
     return None
 
 
+def rebuild_command(helper: str, package: str) -> list[str]:
+    # Paru requires an equals sign for the optional argument.
+    flag = "--rebuild=yes" if helper == "paru" else "--rebuild"
+    return [helper, "-S", flag, "--", package]
+
+
 def _run_capture(
     command: list[str],
     timeout: int,
@@ -258,6 +264,8 @@ UPDATE_CHECK_IDS: frozenset[str] = frozenset(
 
 FIX_CHECK_IDS: frozenset[str] = frozenset(
     {
+        "sys.rebuild",
+        "sys.news",
         "sys.orphans",
         "sys.cache",
         "sys.flatpak-unused",

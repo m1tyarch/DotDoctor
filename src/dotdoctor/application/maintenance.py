@@ -321,7 +321,7 @@ class MaintenanceChecks:
             return _result(
                 "sys.news",
                 Severity.WARN,
-                f"{len(items)} unread Arch upgrade notices",
+                f"{len(items)} unread Arch upgrade notice" + ("s" if len(items) != 1 else ""),
                 "https://archlinux.org/news/",
                 notices=items,
                 items=[f"{item['title']} {item['url']}" for item in items],
@@ -415,20 +415,40 @@ class MaintenanceChecks:
             unit,
         ]
 
-    def timers(self) -> CheckResult:
+    def expected_timers(self) -> dict[tuple[str, str], TimerConfig]:
         defaults = [TimerConfig(unit="systemd-tmpfiles-clean.timer", max_age_days=7)]
         if (
             shutil.which("pacman")
             and "archlinux-keyring" in self.config.maintenance.keyring_packages
         ):
-            # Weekly OnCalendar plus up to one week of RandomizedDelaySec.
             defaults.append(TimerConfig(unit="archlinux-keyring-wkd-sync.timer", max_age_days=15))
+        return {(cfg.unit, cfg.scope): cfg for cfg in [*defaults, *self.config.maintenance.timers]}
+
+    def _timer_overdue(self, config: TimerConfig, timer: dict[str, str], age: float) -> bool:
+        if age <= config.max_age_days:
+            return False
+        # A reboot can reschedule the randomized weekly run. Allow one extra
+        # week at most, never extending an explicit user freshness limit.
+        if (
+            config.unit != "archlinux-keyring-wkd-sync.timer"
+            or config.scope != "system"
+            or config in self.config.maintenance.timers
+            or timer.get("ActiveState") != "active"
+            or age >= config.max_age_days + 7
+        ):
+            return True
+        try:
+            remaining = timestamp(timer.get("NextElapseUSecRealtime", "")) - time.time()
+        except ValueError:
+            return True
+        return not (
+            0 < remaining <= 7 * 86400 and age + remaining / 86400 <= config.max_age_days + 7
+        )
+
+    def timers(self) -> CheckResult:
         if not systemd_running():
             return _result("sys.timers", Severity.SKIP, NO_SYSTEMD, verified=False, timers=[])
-        configs = {
-            (config.unit, config.scope): config
-            for config in [*defaults, *self.config.maintenance.timers]
-        }
+        configs = self.expected_timers()
         issues: list[str] = []
         unverified: list[str] = []
         unreadable: list[str] = []
@@ -436,20 +456,40 @@ class MaintenanceChecks:
         for config in configs.values():
             try:
                 timer = properties(config.unit, config.scope, timer=True)
-                if timer.get("ActiveState") == "inactive":
-                    issues.append(f"{config.unit}: expected timer is inactive")
-                    repairs.append({"unit": config.unit, "scope": config.scope})
+                target = {"unit": config.unit, "scope": config.scope}
+                if timer.get("ActiveState") in {"inactive", "failed"}:
+                    issues.append(f"{config.unit}: expected timer is {timer['ActiveState']}")
+                    if timer.get("UnitFileState") in {
+                        "static",
+                        "enabled",
+                        "enabled-runtime",
+                        "generated",
+                        "indirect",
+                    }:
+                        repairs.append({**target, "action": "start"})
+                    else:
+                        repairs.append(target)
                 elif timer.get("ActiveState") != "active":
                     issues.append(f"{config.unit}: expected timer is not active")
                 trigger = timer.get("Triggers", "").split()
                 if not trigger:
                     raise ValueError("no triggered service")
                 service = properties(trigger[0], config.scope)
+                # Never offer to start an unrelated or ambiguous trigger.
+                can_run = (
+                    timer.get("ActiveState") == "active"
+                    and trigger == [config.unit.removesuffix(".timer") + ".service"]
+                    and service.get("ActiveState") in {"inactive", "failed"}
+                )
+                retry = {**target, "action": "run"}
+                completed: float | None = None
                 if (
                     service.get("ActiveState") == "failed"
                     or service.get("Result") not in {None, "success"}
                     or service.get("ExecMainStatus") not in {None, "0"}
                 ):
+                    if can_run:
+                        repairs.append(retry)
                     issues.append(
                         f"{config.unit}: last job failed "
                         f"(Result={service.get('Result', 'unknown')}, "
@@ -466,7 +506,6 @@ class MaintenanceChecks:
                 elif service.get("ActiveState") in {"active", "activating", "deactivating"}:
                     unverified.append(f"{config.unit}: service execution in progress")
                 elif service.get("ExecMainExitTimestamp", "") in {"", "n/a", "0"}:
-                    completed = None
                     if service.get("ActiveState") == "inactive" and all(
                         service.get(name, "") in {"", "n/a", "0"}
                         for name in ("ConditionTimestamp", "AssertTimestamp")
@@ -474,6 +513,8 @@ class MaintenanceChecks:
                         try:
                             completed = service_completion_timestamp(trigger[0], config.scope)
                         except ServiceJobFailed as exc:
+                            if can_run:
+                                repairs.append(retry)
                             issues.append(f"{config.unit}: {exc}")
                             continue
                         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -490,10 +531,7 @@ class MaintenanceChecks:
                         unverified.append(
                             f"{config.unit}: latest trigger has no verified completion"
                         )
-                    else:
-                        age = _age_days(completed)
-                        if age > config.max_age_days:
-                            issues.append(f"{config.unit}: last success {age:.1f} days ago")
+                        completed = None
                 elif service.get("AssertResult") == "no":
                     unverified.append(f"{config.unit}: assertion result has no execution timestamp")
                 elif service.get("ConditionResult") == "no":
@@ -503,8 +541,12 @@ class MaintenanceChecks:
                 elif not service_succeeded(service):
                     unverified.append(f"{config.unit}: last job success is not verified")
                 else:
-                    age = _age_days(service.get("ExecMainExitTimestamp", ""))
-                    if age > config.max_age_days:
+                    completed = timestamp(service["ExecMainExitTimestamp"])
+                if completed is not None:
+                    age = _age_days(completed)
+                    if self._timer_overdue(config, timer, age):
+                        if can_run:
+                            repairs.append(retry)
                         issues.append(f"{config.unit}: last success {age:.1f} days ago")
             except (SystemdUnavailable, OSError, subprocess.SubprocessError) as exc:
                 # systemctl failed: nothing about this timer is known, so it is no finding.
@@ -515,8 +557,8 @@ class MaintenanceChecks:
             return _result(
                 "sys.timers",
                 Severity.WARN,
-                f"{len(issues)} scheduled maintenance findings",
-                "systemctl list-timers --all",
+                f"{len(issues)} scheduled maintenance finding" + ("s" if len(issues) != 1 else ""),
+                "dotdoctor --fix" if repairs else "systemctl list-timers --all",
                 items=issues,
                 timers=repairs,
                 unverified_jobs=[*unreadable, *unverified],

@@ -1010,3 +1010,59 @@ def test_offers_list_each_question_apply_will_ask():
     assert fixer.offers(report) == [
         ("sys.journal", "Systemd journal size is large. Vacuum journal logs to 1G now?")
     ]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+@pytest.mark.parametrize("cid", ["sys.news", "sys.timers", "sys.rebuild"])
+def test_confirmed_maintenance_actions_recheck(monkeypatch, tmp_path, confirmed, cid):
+    from dotdoctor.application import auto_fix as fixes
+
+    actions = []
+    checks = []
+    url = "https://archlinux.org/news/test/"
+    details, expected = {
+        "sys.news": ({"notices": [{"title": "Notice", "url": url}]}, [url]),
+        "sys.timers": (
+            {
+                "timers": [
+                    {"unit": "systemd-tmpfiles-clean.timer", "scope": "system", "action": "run"}
+                ]
+            },
+            [
+                "sudo",
+                "-n",
+                "systemctl",
+                "--no-ask-password",
+                "start",
+                "systemd-tmpfiles-clean.service",
+            ],
+        ),
+        "sys.rebuild": (
+            {"rebuild_packages": ["pkg", "other-bin", "--bad"]},
+            ["yay", "-S", "--rebuild", "--", "pkg"],
+        ),
+    }[cid]
+
+    def fake_run(command, **kwargs):
+        if command != ["sudo", "-n", "-v"]:
+            actions.append(command)
+        return SimpleNamespace(returncode=0)
+
+    def verify(result, context):
+        checks.append(result.check_id)
+        return CheckResult(check_id=cid, severity=Severity.PASS, message="verified")
+
+    monkeypatch.setattr(fixes, "ask", lambda *a, **kw: confirmed)
+    monkeypatch.setattr(fixes.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(fixes, "detect_aur_helper", lambda: "yay")
+    monkeypatch.setattr(fixes.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        fixes.MaintenanceState, "acknowledge_news", lambda self, urls: actions.append(urls)
+    )
+    fixer = InteractiveAutoFixer(Console(file=io.StringIO()))
+    monkeypatch.setattr(fixer, "_verify", verify)
+    result = CheckResult(check_id=cid, severity=Severity.WARN, message="issue", details=details)
+    report = fixer.apply(ScanReport(profile="system", results=[result]), _context(tmp_path))
+    assert actions == ([expected] if confirmed else [])
+    assert checks == ([cid] if confirmed else [])
+    assert report.results[0].severity == (Severity.PASS if confirmed else Severity.WARN)
