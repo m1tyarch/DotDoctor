@@ -254,6 +254,8 @@ def print_upgrade_plan(
     for step in plan.optional:
         for parts, _ in step.commands:
             command(parts)
+    if plan.local_recipes:
+        line("Rebuild if stale: " + ", ".join(p.stem for p in plan.local_recipes), muted=True)
     skipped = [
         step.title
         for step in [plan.snapshot, plan.mirrors, plan.packages, *plan.optional]

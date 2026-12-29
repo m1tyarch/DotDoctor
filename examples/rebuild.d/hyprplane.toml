@@ -1,0 +1,9 @@
+directory = "~/src/Hyprplane"
+trigger = "hyprland-abi"
+build = [
+    ["cmake", "-S", ".", "-B", "build/dotdoctor", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=RelWithDebInfo"],
+    ["cmake", "--build", "build/dotdoctor", "--clean-first", "--parallel", "4"],
+    ["ctest", "--test-dir", "build/dotdoctor", "--output-on-failure", "--no-tests=error"],
+]
+artifact = "build/dotdoctor/libhyprplane.so"
+target = "~/.local/lib/hyprplane/libhyprplane.so"

@@ -751,3 +751,24 @@ def test_keyring_steps_stream_without_asking_pacman_questions(monkeypatch, envir
         ["sudo", "pacman", "-Su", "--noconfirm"],
     ]
     assert environment == []  # nothing went to the terminal-handing path
+
+
+@pytest.mark.parametrize("disabled", [True, False])
+def test_local_build_after_packages(monkeypatch, environment, context, disabled):
+    from dotdoctor.application import rebuild
+
+    calls = []
+
+    def rebuild_local(console, *, planned):
+        assert planned == ("demo.toml",)
+        assert any("-Syu" in cmd for cmd in environment)
+        calls.append(True)
+        return ["fail"]
+
+    monkeypatch.setattr(rebuild, "recipes", lambda: ["demo.toml"])
+    monkeypatch.setattr(rebuild, "run_builds", rebuild_local)
+    service = upgrade()
+    if disabled:
+        service.config.disabled_checks.append(rebuild.CHECK_ID)
+    assert service.run(context, Console(file=io.StringIO())) == (0 if disabled else 2)
+    assert bool(calls) != disabled

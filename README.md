@@ -34,7 +34,8 @@ pipx install git+https://github.com/m1tyarch/DotDoctor.git
 | Command | Behavior | Privileges |
 | --- | --- | --- |
 | `dotdoctor` | Parallel read-only scan across enabled checks. On TTY, prompts to run upgrades or fixes when findings exist (`[y/N/?]`; `?` shows the plan first). | Regular user |
-| `dotdoctor --sysup` (`-u`) | Pre-flight checks → snapshot (`snapper`/`timeshift`) → mirrors → keyring → `paru`/`yay`/`pacman -Syu` → Flatpak → `paccache` → Oh-My-Zsh → `fwupd` → `.pacnew` and post-flight checks. | `sudo` (cached up front) |
+| `dotdoctor --sysup` (`-u`) | Pre-flight checks → snapshot (`snapper`/`timeshift`) → mirrors → keyring → `paru`/`yay`/`pacman -Syu` → Flatpak → `paccache` → Oh-My-Zsh → `fwupd` → local rebuilds → `.pacnew` and post-flight checks. | `sudo` (cached up front) |
+| `dotdoctor --rebuild [NAME]` | [Rebuild stale local projects](#local-rebuilds) or force one by name. Use `--rebuild-all` to force all. | Regular user |
 | `dotdoctor --fix` (`-f`) | Interactive remediation (`[y/N/?]`, where `?` shows the exact commands first) for cache, orphans, unused Flatpaks, `.pacnew`, journal, failed units, TRIM, Btrfs scrub, timers and overdue jobs, Arch notices, AUR rebuilds, backups, and missing package files. | `sudo` per action |
 
 Flags:
@@ -48,13 +49,53 @@ Flags:
 * `--json` / `--json-output <path>` — emit structured JSON to stdout or a file.
 * `-V`, `--version` — print version and exit.
 
+## Local rebuilds
+
+Register trusted projects by placing one TOML file per component in
+`~/.config/dotdoctor/rebuild.d/` (or `$XDG_CONFIG_HOME/dotdoctor/rebuild.d/`).
+The filename supplies the name. The first build establishes a baseline.
+
+```bash
+dotdoctor --rebuild              # build stale components
+dotdoctor --rebuild hyprplane    # force one component
+dotdoctor --rebuild-all          # force every registered component
+```
+
+A scan reports stale components under `sys.local-rebuild` without executing
+recipe commands. After a package update, DotDoctor checks the inputs again
+before offering a reboot. When only local builds are pending, `--sysup` runs
+them without starting a package transaction. Use `-d sys.local-rebuild` to
+skip this integration for a scan or system update.
+
+For Hyprland plugins, copy the [Hyprplane recipe](examples/rebuild.d/hyprplane.toml)
+and set `directory` to your checkout. It checks the installed Hyprland ABI,
+runs a clean build and CTest, then replaces the library atomically. The current
+session keeps using its loaded plugin. Any separate plugin approval policy
+still applies.
+
+For other projects, track files such as library binaries, headers or lockfiles.
+
+```toml
+# ~/.config/dotdoctor/rebuild.d/my-tool.toml
+directory = "~/src/my-tool"
+trigger = "files"
+files = ["Makefile", "/usr/lib/libexample.so"]
+build = [["make", "clean"], ["make"], ["make", "test"]]
+artifact = "my-tool"
+target = "~/.local/bin/my-tool"
+verify = ["./my-tool", "--version"]
+```
+
+Only register projects you trust. Their commands run as your user during
+updates. See [recipe options and recovery](docs/reference.md#local-rebuilds).
+
 ## Checks
 
-Runs up to **26 modular checks** concurrently based on installed tools and configuration:
+Runs up to **27 modular checks** concurrently based on installed tools and configuration:
 
 | Category | Coverage | Tools |
 | --- | --- | --- |
-| **Updates** | Official packages, AUR, Flatpak, firmware, Oh-My-Zsh | `checkupdates`, `paru`/`yay`, `flatpak`, `fwupdmgr`, `git` |
+| **Updates** | Official packages, AUR, Flatpak, firmware, Oh-My-Zsh, registered local projects | `checkupdates`, `paru`/`yay`, `flatpak`, `fwupdmgr`, `git` |
 | **Integrity & Security** | Local DB consistency, signing keyrings, missing package files, unread Arch news, CVEs, foreign library ABI rebuilds | `pacman -Dk`/`-Qkq`, `arch-audit`, `checkrebuild` |
 | **Hygiene** | Orphan packages, pacman cache, unused Flatpak runtimes, `.pacnew`/`.pacsave` files, journal disk usage | `pacman`, `paccache`, `flatpak`, `pacdiff`, `journalctl` |
 | **Hardware & Storage** | Disk space (`/` and `/boot`), mount capacity/inodes/read-only state, S.M.A.R.T. (cached `sudo` only), TRIM, Btrfs errors & scrub age | `findmnt`, `lsblk`, `smartctl`, `btrfs` |
@@ -77,7 +118,7 @@ JSON fields: `schema_version` (`"1.0"`), `dotdoctor_version`, `profile`, `summar
 | --- | --- |
 | `0` | Clean scan (`PASS`/`SKIP` only), or `--sysup` completed without errors. |
 | `1` | One or more `WARN` or `OUTD` findings, or pre-flight network/disk check failed in `--sysup`. |
-| `2` | One or more `FAIL` findings, or snapshot/preflight/package transaction failed in `--sysup`. |
+| `2` | One or more `FAIL` findings, a local rebuild failed, or snapshot/preflight/package transaction failed in `--sysup`. |
 | `3` | Configuration error, `sudo` authentication failure/timeout, or no `pacman` (not an Arch-based system). |
 
 ## Configuration
@@ -94,5 +135,5 @@ Search order: `-c`/`--config` → `DOTDOCTOR_CONFIG` → `$XDG_CONFIG_HOME/dotdo
 ## Documentation
 
 * [Reference](docs/reference.md) — check IDs, JSON schema, configuration schema, and backup adapter examples.
-* [Example config](dotdoctor.example.yml) — all 26 check IDs and config keys.
+* [Example config](dotdoctor.example.yml) — all 27 check IDs and config keys.
 * [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

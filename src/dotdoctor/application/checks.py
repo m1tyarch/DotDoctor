@@ -10,6 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 
+from dotdoctor.application import rebuild as local_builds
 from dotdoctor.application.check_common import (
     ALL_CHECK_IDS,
     CATEGORY_ALIASES,
@@ -362,6 +363,10 @@ class SystemDryRunService(UpdatesChecksMixin, HygieneChecksMixin, RuntimeChecksM
                 runner = online_only(runner, blocked)
             _add_task(SystemCheckTask(check_id=cid, label=label, runner=runner))
 
+        if local_builds.recipes():
+            _add_task(
+                SystemCheckTask(local_builds.CHECK_ID, "Local components", local_builds.audit)
+            )
         return tasks
 
     def run(

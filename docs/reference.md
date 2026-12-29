@@ -3,7 +3,7 @@
 [Back to DotDoctor](../README.md)
 
 Detailed behavior for the current system-maintenance CLI. Start with the
-[README](../README.md) for installation and the three everyday commands.
+[README](../README.md) for installation and everyday commands.
 
 [Commands and reports](#commands-and-reports) · [Configuration](#configuration) ·
 [Updates and fixes](#updates-and-fixes) · [Tools](#tools) · [Development](#development)
@@ -33,7 +33,7 @@ again as a plain `[y/N]`:
 - At a single fix it prints the exact commands and one line on what they change. EOF declines these prompts; redirected input can
 still accept actions if it supplies an affirmative answer.
 
-The current CLI has three modes and the `version` subcommand. The former `scan`,
+The current CLI has four modes and the `version` subcommand. The former `scan`,
 `--env`, `--profile`, `python-dev`, and `cpp-dev` interfaces are no longer supported.
 
 Show expanded details (e.g. all available update package versions):
@@ -104,6 +104,39 @@ without starting a system upgrade. This saves only the displayed URLs. The news
 check may access archlinux.org during `--fix`. With `checkrebuild` and an AUR helper,
 you can review and rebuild flagged foreign packages as a regular user. Prebuilt
 `-bin` packages are excluded. DotDoctor rechecks compatibility afterward.
+
+## Local rebuilds
+
+Use `dotdoctor --rebuild`, `dotdoctor --rebuild NAME` or `dotdoctor --rebuild-all`.
+See the [setup examples](../README.md#local-rebuilds). Each TOML file in the
+user configuration directory under `dotdoctor/rebuild.d/` defines one project.
+Use letters, digits, underscores, dots and hyphens for the filename stem.
+Start with a letter, digit or underscore.
+
+- `directory` is an absolute checkout path or starts with `~/`.
+- `trigger = "files"` requires a nonempty `files` array. Relative paths start
+  at the checkout. DotDoctor compares SHA-256 content hashes.
+- `trigger = "hyprland-abi"` reads `abiHash` from the installed
+  `/usr/bin/Hyprland --version-json`. Optional `files` add extra inputs.
+- `build` lists commands in order. Each command is an array of arguments
+  executed directly in the checkout. There is no implicit shell expansion.
+  `timeout` sets a per-command limit in seconds, defaulting to 1800.
+- For one output file, set `artifact` and `target`. The latter must be an
+  absolute path or start with `~/`. DotDoctor saves the previous file and
+  replaces the target atomically. A failed optional `verify` command or an
+  input change during the build restores the previous file or removes a new
+  installation. A missing or empty target triggers another build.
+- Alternatively, supply an `install` command. Custom command side effects
+  have no automatic rollback. Both installation options are optional.
+
+Changes to the parsed recipe also trigger a rebuild. Unlisted source edits
+require a named or forced rebuild. DotDoctor refuses to build as root.
+Commands run without interactive input. Inspect the latest `build.log`,
+backup `previous` and success `stamp` in
+`${XDG_STATE_HOME:-~/.local/state}/dotdoctor/rebuild/NAME/`.
+Failed builds remain pending and independent builds continue. A standalone
+rebuild returns 2 on failure or unknown name and 0 on success or no work.
+The separate `sys.rebuild` check covers foreign packages via `checkrebuild`.
 
 ## Configuration
 

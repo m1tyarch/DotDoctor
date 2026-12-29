@@ -25,7 +25,7 @@ def test_example_config_check_ids_match_registry() -> None:
     parsed_ids = set(re.findall(r"^#\s+(sys\.[a-z0-9\-]+)\s+-", content, flags=re.MULTILINE))
 
     assert parsed_ids == set(ALL_CHECK_IDS)
-    assert len(ALL_CHECK_IDS) == 26
+    assert len(ALL_CHECK_IDS) == 27
 
 
 def test_all_check_ids_is_derived_from_actual_mode_registries() -> None:

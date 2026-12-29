@@ -27,6 +27,7 @@
 #   sys.security        - Known vulnerabilities from Arch Security Tracker
 #   sys.package-db      - Local pacman database consistency
 #   sys.integrity       - Missing installed package files (not file hashes)
+#   sys.local-rebuild   - Registered local projects and plugins
 #   sys.rebuild         - Foreign package library compatibility
 disabled_checks: []
 

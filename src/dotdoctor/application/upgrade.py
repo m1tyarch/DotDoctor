@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,6 +27,7 @@ from rich.table import Table
 from rich.text import Text
 
 import dotdoctor.application.system_update as su
+from dotdoctor.application import rebuild as local_builds
 from dotdoctor.application.check_common import rebuild_command
 from dotdoctor.application.checks import detect_aur_helper, detect_pacnew_files, is_online
 from dotdoctor.application.disk import detect_disk_space_status
@@ -151,6 +153,7 @@ class UpgradePlan:
     keyring_checked: bool
     packages: PlannedStep
     optional: tuple[PlannedStep, ...]
+    local_recipes: tuple[Path, ...] = ()
 
 
 def _commands(*pairs: tuple[list[str], str]) -> tuple[tuple[tuple[str, ...], str], ...]:
@@ -220,7 +223,13 @@ class SystemUpgradeService:
             if self._snapshot_tool_fn is detect_snapshot_tool
             else self._snapshot_tool_fn()
         )
+        disabled = {
+            *self.config.disabled_checks,
+            *os.environ.get("DOTDOCTOR_DISABLE_CHECKS", "").split(","),
+        }
+        enabled = local_builds.CHECK_ID not in {s.strip().replace(":", ".") for s in disabled}
         return UpgradePlan(
+            local_recipes=tuple(local_builds.recipes()) if enabled else (),
             snapshot=self._plan_snapshot(tool),
             snapshot_tool=tool if tool in {"snapper", "timeshift"} else None,
             mirrors=self._plan_mirrors(),
@@ -485,6 +494,10 @@ class SystemUpgradeService:
         self._run_post_package_stages(plan, console, console_width, ledger, total_stages)
 
         emit_osc_progress(console, int(100 * 10 / total_stages), state=1)
+        if plan.local_recipes:
+            for status in local_builds.run_builds(console, planned=plan.local_recipes):
+                ledger.record_status(status, err=status == "fail")
+                ledger.any_updates |= status == "done"
         pacnew_error = False
         maint_cls = getattr(su, "MaintenanceChecks", MaintenanceChecks)
         with self._preflight_progress(console, "Checking system after update"):

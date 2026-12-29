@@ -18,6 +18,7 @@ from rich.table import Table
 from rich.text import Text
 
 from dotdoctor import __version__
+from dotdoctor.application import rebuild as local_builds
 from dotdoctor.application.auto_fix import InteractiveAutoFixer
 from dotdoctor.application.system_update import (
     FIX_CHECK_IDS,
@@ -89,6 +90,7 @@ EPILOG = """
 [bold]Examples:[/bold]
   dotdoctor                      Run default diagnostic scan
   dotdoctor --sysup              Upgrade system packages, mirrors and firmware
+  dotdoctor --rebuild           Rebuild stale local components
   dotdoctor --fix                Review and fix system findings interactively
   dotdoctor --all                Show all checks including clean ones
   dotdoctor --only updates       Run only checks in the updates category
@@ -97,7 +99,19 @@ EPILOG = """
   dotdoctor -c custom.yml        Run using custom configuration file
 """
 
+
+class DotDoctorGroup(typer.core.TyperGroup):
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        # Typer options normally require a value. An empty name selects stale projects.
+        if "--rebuild" in args:
+            index = args.index("--rebuild") + 1
+            if index == len(args) or args[index].startswith("-"):
+                args.insert(index, "")
+        return super().parse_args(ctx, args)
+
+
 app = typer.Typer(
+    cls=DotDoctorGroup,
     help="DotDoctor: Minimalist Linux system diagnostic and update utility.",
     epilog=EPILOG,
     context_settings={"help_option_names": ["-h", "--help"]},
@@ -184,6 +198,15 @@ def root(
     ctx: typer.Context,
     sysup: bool = SYSUP_OPTION,
     fix: bool = FIX_OPTION,
+    rebuild: str | None = typer.Option(
+        None,
+        "--rebuild",
+        metavar="[NAME]",
+        help="Rebuild stale local components or force one by name.",
+    ),
+    rebuild_all: bool = typer.Option(
+        False, "--rebuild-all", help="Force all registered local builds."
+    ),
     verbose: bool = VERBOSE_OPTION,
     show_all: bool = ALL_OPTION,
     disable_check: list[str] = DISABLE_CHECK_OPTION,
@@ -203,6 +226,23 @@ def root(
                 highlight=False,
             )
             raise typer.Exit(code=3)
+        if rebuild is not None or rebuild_all:
+            if (
+                sysup
+                or fix
+                or only
+                or json
+                or json_output
+                or disable_check
+                or config
+                or (rebuild is not None and rebuild_all)
+            ):
+                raise typer.BadParameter("Use --rebuild or --rebuild-all as a standalone action.")
+            console = Console()
+            console.print(format_header("local rebuild"))
+            console.print()
+            statuses = local_builds.run_builds(console, rebuild or "", rebuild_all)
+            raise typer.Exit(code=2 if "fail" in statuses else 0)
         if sysup and fix:
             raise typer.BadParameter("Use either --sysup or --fix, not both.")
 
@@ -566,9 +606,26 @@ def _system_upgrade_impl(
     )
     check_timings = getattr(service, "last_timings", None)
 
-    has_updates = any(r.severity == Severity.OUTD for r in report.results)
+    has_updates = any(
+        r.severity == Severity.OUTD and r.check_id != local_builds.CHECK_ID for r in report.results
+    )
+    local_pending = any(
+        r.check_id == local_builds.CHECK_ID and r.severity == Severity.OUTD for r in report.results
+    )
     has_fails = any(r.severity == Severity.FAIL for r in report.results)
 
+    if (
+        not has_updates
+        and not has_fails
+        and (
+            local_pending
+            or any(
+                r.check_id == local_builds.CHECK_ID and r.severity == Severity.WARN
+                for r in report.results
+            )
+        )
+    ):
+        raise typer.Exit(code=2 if "fail" in local_builds.run_builds(console) else 0)
     if not has_updates and not has_fails:
         warnings = [r for r in report.results if r.severity == Severity.WARN]
         if warnings:
@@ -710,9 +767,30 @@ def _system_dry_run_impl(
         check_timings=check_timings,
     )
 
-    has_updates = any(r.severity == Severity.OUTD for r in report.results)
+    has_updates = any(
+        r.severity == Severity.OUTD and r.check_id != local_builds.CHECK_ID for r in report.results
+    )
+    local_pending = any(
+        r.check_id == local_builds.CHECK_ID and r.severity == Severity.OUTD for r in report.results
+    )
     has_issues = any(r.severity in {Severity.WARN, Severity.FAIL} for r in report.results)
 
+    if (
+        local_pending
+        and not has_updates
+        and _can_prompt()
+        and _safe_confirm("Rebuild local components now?", default=False)
+    ):
+        if "fail" in local_builds.run_builds(console):
+            raise typer.Exit(code=2)
+        report = report.model_copy(
+            update={
+                "results": [
+                    local_builds.audit() if r.check_id == local_builds.CHECK_ID else r
+                    for r in report.results
+                ]
+            }
+        )
     if has_updates and _can_prompt():
         console.print()
         preview = format_upgrade_preview(

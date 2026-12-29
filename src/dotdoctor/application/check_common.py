@@ -208,7 +208,14 @@ def _detect_oh_my_zsh_updates(omz_path: str) -> int | None:
 
 CHECK_CATEGORIES: dict[str, frozenset[str]] = {
     "updates": frozenset(
-        {"sys.packages", "sys.aur", "sys.flatpak", "sys.firmware", "sys.shell-omz"}
+        {
+            "sys.packages",
+            "sys.aur",
+            "sys.flatpak",
+            "sys.firmware",
+            "sys.shell-omz",
+            "sys.local-rebuild",
+        }
     ),
     "security": frozenset(
         {
@@ -258,6 +265,7 @@ UPDATE_CHECK_IDS: frozenset[str] = frozenset(
         "sys.security",
         "sys.rebuild",
         "sys.package-db",
+        "sys.local-rebuild",
         *PREFLIGHT_IDS,
     }
 )
