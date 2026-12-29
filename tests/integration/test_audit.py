@@ -43,7 +43,9 @@ def test_kernel_journal_removed_but_reboot_detection_needs_no_sudo(
     monkeypatch.setattr(
         s,
         "detect_reboot_status",
-        lambda: detect(modules, running_kernel="test-running", marker_paths=()),
+        lambda: detect(
+            modules, running_kernel="test-running", marker_paths=(), pacman_log=None, proc_dir=None
+        ),
     )
     monkeypatch.setattr(
         s.shutil, "which", lambda name: "/bin/journalctl" if name == "journalctl" else None

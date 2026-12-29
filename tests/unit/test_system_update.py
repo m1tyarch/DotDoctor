@@ -496,6 +496,8 @@ def test_detect_reboot_status_matching_kernel(tmp_path: Path) -> None:
         modules_dir=modules_dir,
         running_kernel="7.1.9-arch1-2",
         marker_paths=(),
+        pacman_log=None,
+        proc_dir=None,
     )
     assert status.required is False
     assert status.reason is None

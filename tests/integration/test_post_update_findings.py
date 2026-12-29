@@ -156,7 +156,13 @@ def test_reboot_followup_uses_actual_kernel_state_not_pending_package_names(
     monkeypatch.setattr(
         updates,
         "detect_reboot_status",
-        lambda: detect(modules_dir=modules, running_kernel="7.2.9-arch1-1", marker_paths=()),
+        lambda: detect(
+            modules_dir=modules,
+            running_kernel="7.2.9-arch1-1",
+            marker_paths=(),
+            pacman_log=None,
+            proc_dir=None,
+        ),
     )
     monkeypatch.setattr(updates.shutil, "which", lambda name: f"/bin/{name}")
     package = "linux" if kernel_changed else "mesa"
