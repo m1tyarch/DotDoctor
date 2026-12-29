@@ -70,8 +70,8 @@ skip this integration for a scan or system update.
 For Hyprland plugins, copy the [Hyprplane recipe](examples/rebuild.d/hyprplane.toml)
 and set `directory` to your checkout. It checks the installed Hyprland ABI,
 runs a clean build and CTest, then replaces the library atomically. The current
-session keeps using its loaded plugin. Any separate plugin approval policy
-still applies.
+session keeps using its loaded plugin. An optional [post_install hook](examples/hyprplane/README.md) stages
+the tested plugin for automatic verification at the next login.
 
 For other projects, track files such as library binaries, headers or lockfiles.
 

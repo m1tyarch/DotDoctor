@@ -147,3 +147,40 @@ def test_invalid_inputs_and_retry(recipe, tmp_path):
     )
     assert "inputs changed" in invoke("--rebuild", code=2)
     assert rebuild.audit().severity == Severity.OUTD
+
+
+def test_post_install_after_verification(recipe, tmp_path, monkeypatch):
+    import hashlib
+    import sys
+
+    monkeypatch.setattr(rebuild, "_installed_abi", lambda: "abi-1")
+    (tmp_path / "hook.py").write_text(
+        "import os, pathlib\n"
+        "assert pathlib.Path('verified').exists()\n"
+        "pathlib.Path('receipt').write_text('|'.join(os.environ['DOTDOCTOR_'+key] "
+        "for key in ('TARGET','TARGET_SHA256','HYPRLAND_ABI')))\n"
+    )
+    recipe.write_text(
+        recipe.read_text().replace('"files"', '"hyprland-abi"')
+        + f'verify = ["touch", "verified"]\npost_install = ["{sys.executable}", "hook.py"]\n'
+    )
+    invoke("--rebuild")
+    receipt = tmp_path / "receipt"
+    assert receipt.read_text() == f"{tmp_path}/bin/demo|{hashlib.sha256(b'one').hexdigest()}|abi-1"
+    receipt.unlink()
+    assert "SKIP" in invoke("--rebuild")
+    assert not receipt.exists()
+
+
+def test_hook_failure_rolls_back_and_failed_verification_skips_hook(recipe, tmp_path):
+    invoke("--rebuild")
+    (tmp_path / "input").write_text("two")
+    recipe.write_text(recipe.read_text() + 'post_install = ["false"]\n')
+    invoke("--rebuild", code=2)
+    assert (tmp_path / "bin/demo").read_text() == "one"
+    assert rebuild.audit().severity == Severity.OUTD
+    recipe.write_text(
+        recipe.read_text().replace('["false"]', '["touch", "ran"]') + 'verify = ["false"]\n'
+    )
+    invoke("--rebuild", code=2)
+    assert not (tmp_path / "ran").exists()

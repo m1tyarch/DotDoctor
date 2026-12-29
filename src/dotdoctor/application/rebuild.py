@@ -41,6 +41,7 @@ class Recipe(BaseModel):
     artifact: Path | None = None
     target: Path | None = None
     verify: Command | None = None
+    post_install: Command | None = None
     timeout: int = Field(default=1800, gt=0)
 
     @model_validator(mode="after")
@@ -81,16 +82,23 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _fingerprint(recipe: Recipe) -> str:
-    inputs = [recipe.model_dump_json()]
+def _installed_abi() -> str:
+    result = capture(["/usr/bin/Hyprland", "--version-json"], timeout=5)
+    result.check_returncode()
+    data = json.loads(result.stdout)
+    abi = data.get("abiHash") if isinstance(data, dict) else None
+    if not isinstance(abi, str) or not abi.strip():
+        raise ValueError("missing installed Hyprland ABI")
+    return abi
+
+
+def _fingerprint(recipe: Recipe, *, abi: str = "") -> str:
+    # Preserve existing stamps for projects without hooks.
+    inputs = [
+        recipe.model_dump_json(exclude={"post_install"} if not recipe.post_install else set())
+    ]
     if recipe.trigger == "hyprland-abi":
-        result = capture(["/usr/bin/Hyprland", "--version-json"], timeout=5)
-        result.check_returncode()
-        data = json.loads(result.stdout)
-        abi = data.get("abiHash") if isinstance(data, dict) else None
-        if not isinstance(abi, str) or not abi.strip():
-            raise ValueError("missing installed Hyprland ABI")
-        inputs.append(abi)
+        inputs.append(abi or _installed_abi())
     inputs.extend(_digest(recipe.directory / path.expanduser()) for path in recipe.files)
     return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
@@ -136,12 +144,15 @@ def audit() -> CheckResult:
     )
 
 
-def _run(recipe: Recipe, command: list[str], log: Path) -> None:
+def _run(
+    recipe: Recipe, command: list[str], log: Path, *, env: dict[str, str] | None = None
+) -> None:
     with (
         log.open("ab") as output,
         subprocess.Popen(
             command,
             cwd=recipe.directory,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.STDOUT,
@@ -192,6 +203,25 @@ def _publish(recipe: Recipe, state: Path) -> Iterator[None]:
         raise
 
 
+def _post_install(recipe: Recipe, fingerprint: str, log: Path) -> None:
+    abi = _installed_abi() if recipe.trigger == "hyprland-abi" else ""
+    if _fingerprint(recipe, abi=abi) != fingerprint:
+        raise ValueError("inputs changed during build, retry")
+    if not recipe.post_install:
+        return
+    env = os.environ.copy()
+    env["DOTDOCTOR_TARGET"] = str(recipe.target or "")
+    env["DOTDOCTOR_TARGET_SHA256"] = ""
+    env["DOTDOCTOR_HYPRLAND_ABI"] = abi
+    if recipe.target and recipe.artifact:
+        digest = _digest(recipe.directory / recipe.artifact)
+        if digest != _digest(recipe.target):
+            raise ValueError("installed target differs from build artifact")
+        env["DOTDOCTOR_TARGET_SHA256"] = digest
+    command = [os.path.expanduser(recipe.post_install[0]), *recipe.post_install[1:]]
+    _run(recipe, command, log, env=env)
+
+
 def _build(path: Path, force: bool) -> bool:
     if os.geteuid() == 0:
         raise ValueError("run local builds as a regular user")
@@ -215,8 +245,7 @@ def _build(path: Path, force: bool) -> bool:
         with _publish(recipe, state):
             if recipe.verify:
                 _run(recipe, recipe.verify, log)
-            if _fingerprint(recipe) != fingerprint:
-                raise ValueError("inputs changed during build, retry")
+            _post_install(recipe, fingerprint, log)
             tmp = state / "stamp.tmp"
             tmp.write_text(fingerprint)
             tmp.replace(stamp)

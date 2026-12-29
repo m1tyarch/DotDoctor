@@ -129,6 +129,14 @@ Start with a letter, digit or underscore.
 - Alternatively, supply an `install` command. Custom command side effects
   have no automatic rollback. Both installation options are optional.
 
+- An optional `post_install` command runs after successful installation,
+  verification and an input recheck. A failed hook fails the build and
+  restores a managed target. Other hook side effects remain. The executable
+  path supports a leading `~/`. DotDoctor passes `DOTDOCTOR_TARGET` and
+  `DOTDOCTOR_TARGET_SHA256` for file installs and `DOTDOCTOR_HYPRLAND_ABI`
+  for Hyprland triggers. Unused variables are empty. See the
+  [Hyprplane example](../examples/hyprplane/README.md).
+
 Changes to the parsed recipe also trigger a rebuild. Unlisted source edits
 require a named or forced rebuild. DotDoctor refuses to build as root.
 Commands run without interactive input. Inspect the latest `build.log`,
